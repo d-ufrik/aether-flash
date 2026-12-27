@@ -14,7 +14,7 @@ Thank you for your interest in contributing to **Aether Flash**.
 
 ## Prerequisites (macOS Apple Silicon)
 
-- macOS 26.4+ on Apple Silicon (M1 / M2 / M3 / M4, 16 GB+ unified memory)
+- macOS 26.4+ on Apple Silicon (M1 or newer, 16 GB+ unified memory)
 - Rust toolchain (`cargo`, `clippy`)
 - Xcode Command Line Tools (`swift`, `codesign`, `hdiutil`)
 - Node.js 22.19+ (only needed when rebuilding bundled Aether Pi)

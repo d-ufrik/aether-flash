@@ -18,7 +18,7 @@ fail() { printf "\033[1;31m✗\033[0m %s\n" "$1" >&2; exit 1; }
 OS="$(uname -s)"
 ARCH="$(uname -m)"
 [ "$OS" = "Darwin" ] || fail "Aether Flash requires macOS (detected: $OS)."
-[ "$ARCH" = "arm64" ] || fail "Aether Flash requires an Apple Silicon Mac (M1/M2/M3/M4; detected: $ARCH)."
+[ "$ARCH" = "arm64" ] || fail "Aether Flash requires an Apple Silicon Mac (M1 or newer; detected: $ARCH)."
 
 TMP_DIR="$(mktemp -d /tmp/aether-flash-install.XXXXXX)"
 DMG_PATH="${TMP_DIR}/Aether-Flash-latest-arm64.dmg"

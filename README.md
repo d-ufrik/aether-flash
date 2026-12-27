@@ -8,7 +8,7 @@ Aether Flash is a native macOS menu bar app and local OpenAI/Anthropic-compatibl
 
 ## Download & Install
 
-> Requires an **Apple Silicon Mac** (M1 / M2 / M3 / M4, **16 GB+ unified memory**) running **macOS 26.4+**.
+> Requires an **Apple Silicon Mac** (M1 or newer, **16 GB+ unified memory**) running **macOS 26.4+**.
 
 ### Option 1 — One-Line Installer (Recommended)
 
@@ -78,7 +78,7 @@ Same 512-token Python CLI prompt (`todo.py` with `add`, `list`, `done`) recorded
 
 ## Requirements
 
-- **Apple Silicon Mac** (M1 / M2 / M3 / M4, **16 GB+ unified memory**)
+- **Apple Silicon Mac** (M1 or newer, **16 GB+ unified memory**)
 - **macOS 26.4+**
 - **To build from source:** Rust toolchain (`cargo`), Xcode Command Line Tools (`swift`), Node.js 22.19+, and Python 3.11+
 
