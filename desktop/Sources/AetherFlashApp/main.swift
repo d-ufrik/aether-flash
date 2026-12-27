@@ -2,7 +2,7 @@ import AppKit
 
 MainActor.assumeIsolated {
     let app = NSApplication.shared
-    app.setActivationPolicy(.accessory)
+    app.setActivationPolicy(.regular)
     let delegate = MenubarApp()
     app.delegate = delegate
     app.run()

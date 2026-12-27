@@ -289,6 +289,14 @@ impl Supervisor {
                 &plan.max_concurrent_requests.to_string(),
                 "--no-webui",
             ]);
+        // Forward --max-memory when explicitly requested OR on <=16 GB Macs so
+        // Splash stays below macOS GUI memory-pressure guards during warmup.
+        if (request.max_memory_gb.is_some() || self.config.host.total_memory_gb <= 16)
+            && plan.max_memory_bytes > 0
+        {
+            let mem_gb = (plan.max_memory_bytes / (1024 * 1024 * 1024)).max(1);
+            command.args(["--max-memory", &format!("{mem_gb}G")]);
+        }
         // When the model was installed from Flash's R2 CDN into <models_dir>/<alias>,
         // pass --model-dir (and --draft-model if present) so Splash never touches HF.
         let r2_model_dir = self.config.models.join(plan.alias);

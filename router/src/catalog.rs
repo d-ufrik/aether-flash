@@ -623,8 +623,14 @@ pub fn plan_launch(host: &HostHardware, req: &PlanRequest) -> anyhow::Result<Lau
         ));
     }
 
-    // Reserve at least 4 GiB or 20% of unified memory for macOS and the router.
-    let reserved_system_bytes = (host.total_memory_bytes / 5).max(4 * GIB);
+    // Reserve at least 6 GiB on 16 GB Macs (so macOS GUI + WindowServer stay
+    // below Splash's memory-pressure guard during warmup), and 20% or 4 GiB on
+    // 24 GB+ Macs.
+    let reserved_system_bytes = if host.total_memory_gb <= 16 {
+        6 * GIB
+    } else {
+        (host.total_memory_bytes / 5).max(4 * GIB)
+    };
     let host_budget_bytes = host
         .total_memory_bytes
         .saturating_sub(reserved_system_bytes);

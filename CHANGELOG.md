@@ -2,6 +2,11 @@
 
 All notable changes to **Aether Flash** are documented in this file.
 
+## [0.6.9] — 2026-12-27
+- **Fixed Dock icon activation policy (`main.swift`):** Changed `app.setActivationPolicy(.accessory)` → `.regular` in `main.swift` so Aether Flash reliably displays its native macOS Dock icon and `⌘Tab` presence immediately on launch.
+- **Fixed `--max-memory` forwarding & 16 GB MacBook warmup reliability (`supervisor.rs`, `catalog.rs`):** Forwarded `--max-memory <N>G` to Splash whenever `max_memory_gb` is set or on `<= 16 GB` Macs (defaulting 16 GB hosts to `10G`), preventing macOS GUI memory-pressure warmup failures on 16 GB MacBooks.
+- **Added Apple M2 · 16 GB benchmark & 1:1 real-time demo (`40.8–46.4 tok/s`, structured tool-calling PASS):** Updated `README.md` and landing page with `flash-m2-16gb.mp4` / `.gif`.
+
 ## [0.6.8] — 2026-12-27
 - **Removed unvalidated-candidate warning banner:** Stopped emitting the internal `"Unvalidated candidate override enabled"` dev notice in `catalog.rs` so the Overview and Models UI stays clean for end users.
 - Updated repository and landing-page screenshots to live `v0.6.8` Models & Usage views.

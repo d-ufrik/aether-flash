@@ -48,6 +48,9 @@ Same 512-token Python CLI prompt (`todo.py` with `add`, `list`, `done`) recorded
 ### Apple M4 · 16 GB — `Qwen4-35B-A3B` (`Ora-2.6bpw + DFlash2`) — **80.0 tok/s** (`835 ms` TTFT)
 ![Aether Flash on Apple M4 16 GB](assets/demos/flash-m4-16gb.gif)
 
+### Apple M2 · 16 GB — `Qwen4-35B-A3B` (`Ora-2.6bpw + DFlash2`) — **40.8 tok/s** (`1783 ms` TTFT)
+![Aether Flash on Apple M2 16 GB](assets/demos/flash-m2-16gb.gif)
+
 ### Apple M1 · 16 GB — `Qwen4-35B-A3B` (`Ora-2.6bpw + DFlash2`) — **43.8 tok/s** (`1347 ms` TTFT)
 ![Aether Flash on Apple M1 16 GB](assets/demos/flash-m1-16gb.gif)
 
@@ -60,6 +63,7 @@ Same 512-token Python CLI prompt (`todo.py` with `add`, `list`, `done`) recorded
 | **Apple M3 Ultra** | 96 GB | `Qwen4-35B-A3B` (`Ora-3.5bpw`) | 256K | **160.9 tok/s** (`60 ms` TTFT) | **PASS** (`266.2 tok/s`) |
 | **Apple M2 Max** | 64 GB | `Qwen4-35B-A3B` (`Ora-3.5bpw`) | 131K | **100.1 tok/s** (`111 ms` TTFT) | **PASS** (`167.9 tok/s`) |
 | **Apple M4** | 16 GB | `Qwen4-35B-A3B` (`Ora-2.6bpw`) | 80K | **53.3 tok/s** (`568 ms` TTFT) | **PASS** (`46.3 tok/s`) |
+| **Apple M2** | 16 GB | `Qwen4-35B-A3B` (`Ora-2.6bpw`) | 80K | **46.4 tok/s** (`1.8 s` TTFT) | **PASS** (`22.3 tok/s`) |
 | **Apple M1** | 16 GB | `Qwen4-35B-A3B` (`Ora-2.6bpw`) | 80K | **25.7 tok/s** (`956 ms` TTFT) | **PASS** (`24.0 tok/s`) |
 
 ---
