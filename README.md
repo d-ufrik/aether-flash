@@ -33,6 +33,9 @@ Verifies your Mac, downloads the latest signed DMG, checks its integrity, instal
 
 Same 512-token Python CLI prompt (`todo.py` with `add`, `list`, `done`) recorded in **1:1 real time** against live Aether Flash instances:
 
+### Apple M3 Ultra · 96 GB — `Qwen4-35B-A3B` (`Ora-3.5bpw + DFlash2`) — **255.2 tok/s** (`104 ms` TTFT)
+![Aether Flash on Apple M3 Ultra 96 GB](assets/demos/flash-m3-ultra-96gb.gif)
+
 ### Apple M2 Max · 64 GB — `Qwen4-35B-A3B` (`Ora-3.5bpw + DFlash2`) — **92.7 tok/s** (`128 ms` TTFT)
 ![Aether Flash on Apple M2 Max 64 GB](assets/demos/flash-m2-max-64gb.gif)
 
@@ -48,6 +51,7 @@ Same 512-token Python CLI prompt (`todo.py` with `add`, `list`, `done`) recorded
 
 | Apple Silicon Mac | Unified RAM | Default Model + DFlash2 Draft | Context | Coding 384 tok | Structured Tool Call |
 |---|---:|---|---:|---:|---|
+| **Apple M3 Ultra** | 96 GB | `Qwen4-35B-A3B` (`Ora-3.5bpw`) | 256K | **160.9 tok/s** (`60 ms` TTFT) | **PASS** (`266.2 tok/s`) |
 | **Apple M2 Max** | 64 GB | `Qwen4-35B-A3B` (`Ora-3.5bpw`) | 131K | **100.1 tok/s** (`111 ms` TTFT) | **PASS** (`167.9 tok/s`) |
 | **Apple M4** | 16 GB | `Qwen4-35B-A3B` (`Ora-2.6bpw`) | 80K | **53.3 tok/s** (`568 ms` TTFT) | **PASS** (`46.3 tok/s`) |
 | **Apple M1** | 16 GB | `Qwen4-35B-A3B` (`Ora-2.6bpw`) | 80K | **25.7 tok/s** (`956 ms` TTFT) | **PASS** (`24.0 tok/s`) |
