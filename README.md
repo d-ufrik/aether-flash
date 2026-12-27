@@ -99,6 +99,15 @@ Same 512-token Python CLI prompt (`todo.py` with `add`, `list`, `done`) recorded
 ./packaging/macos/build-flash.sh --dmg
 ```
 
+## Built With & Credits
+
+Aether Flash stands on the shoulders of great open-source projects:
+- **[Splash](https://github.com/incoai/splash)** (M3+) & **[paperniuk/splash](https://github.com/paperniuk/splash)** (M1/M2) — Apple Silicon inference engine with DFlash2 speculative decoding
+- **[Pi Coding Agent](https://github.com/earendil-works/pi)** — upstream coding agent customized and bundled as **Aether Pi**
+- **[wterm](https://github.com/vercel-labs/wterm)** (`vercel-labs/wterm`) — fast WebAssembly terminal emulator powering the built-in Terminal inside `Aether Flash.app`
+- **[Qwen4-35B-A3B Ora-GGUF](https://huggingface.co/oracomputing/Qwen4-35B-A3B-Ora-GGUF)** — default high-efficiency 2.6bpw & 3.5bpw quantizations
+- **[Sparkle 2](https://github.com/sparkle-project/Sparkle)** — signed Ed25519 macOS auto-updates
+
 ## License
 
-See `LICENSE` and third-party notices for bundled components (`Splash`, `Pi`, `Node.js`, `wterm`, `Sparkle`).
+MIT License — see [LICENSE](LICENSE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for full attribution.
