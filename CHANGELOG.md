@@ -1,0 +1,34 @@
+# Changelog
+
+All notable changes to **Aether Flash** are documented in this file.
+
+## [0.6.5] — 2026-12-26
+- Added portable `aether-flash` agent skill (`skills/aether-flash/`) with stdlib-only `scripts/flash_ctl.py` and `--detached` self-interruption protection for `stop`, `restart`, and `switch`.
+- Bundled `skills/aether-flash` inside `Aether Flash.app` and wired `aether-flash aether-pi` to load it automatically with zero warnings.
+
+## [0.6.4] — 2026-12-26
+- Made `aether-flash <codex|claude|opencode|hermes|aether-pi|status>` zero-env and resilient: auto-discovers `runtime.json`, auto-provisions `0600` per-agent keys, and prints clear guidance if Flash is not running or no model is started.
+- Added one-click **Settings → Terminal CLI** installer/remover for `~/.zshrc` and `~/.bashrc` (zero shell startup overhead, zero secrets).
+- Simplified **Agents → Copy Command** to copy clean `aether-flash <agent>` commands.
+
+## [0.6.3] — 2026-12-26
+- Added built-in **`/cd <path>`** slash command to **Aether Pi** (`~`, `-`, relative/quoted paths, `process.chdir()`, full session/tool/footer/autocomplete rebinding) and startup announcement.
+
+## [0.6.2] — 2026-12-26
+- Exposed clean short model names (`Qwen4-35B-A3B`, `Muse-Glimmer-1.5-30B`, `Inkling-2-Mini`, `Qwen3.6-35B-A3B`, etc.) across `/v1/models`, Aether Pi, external coding tools, Overview, Usage, and Menu Bar (keeping full upstream `Engine ID` inside `Models → Details`).
+
+## [0.6.1] — 2026-12-26
+- Added automatic internal 1-token Splash startup warmup pass before transitioning to `Ready` (warms Metal kernels, KV cache, DFlash2 draft, and active weights without polluting user usage traces).
+
+## [0.6.0] — 2026-12-26
+- Replaced plain `NSMenu` with a native SwiftUI `NSPopover` menu bar card featuring short model name, topmost `Open Aether Flash…`, `Start / Stop / Restart`, `Go to Models…`, in-app `Launch Aether Pi`, and live RAM bar + 24h tokens + decode `tok/s`.
+- Integrated **Sparkle 2** signed Ed25519 auto-updates (`FlashSparkleManager.swift`, `publish-flash-update.sh`).
+
+## [0.5.0] – [0.5.6] — 2026-12-26
+- Deep **Aether Pi** source branding, isolated home, bundled `fd`, actionable **Start Model & Launch** modal, and dedicated CI/CD.
+- Smart dual-listener networking (removed manual bind address; internal loopback auto-probing + live-toggled `0.0.0.0` LAN listener).
+- Fixed embedded `wterm` scrollbar ("slider") and tightened terminal typography (`11.5px`).
+
+## [0.3.0] – [0.4.0] — 2026-12-26
+- Promoted `Qwen4-35B-A3B` Ora-GGUF (`Ora-3.5bpw` for 24 GB+, `Ora-2.6bpw` for 16–23 GB) with DFlash2 to universal `#1` default across Apple Silicon memory tiers.
+- Compact squarish native SwiftUI window (`860 × 700`) with single-row `44 px` titlebar and discrete version badge.

@@ -1,0 +1,14 @@
+# Upstream checkouts, downloaded model weights, and build outputs.
+# Keep large binaries and source mirrors out of repository history.
+/splash-repos/
+/engines/artifacts/
+/agents/pi/build/
+/models/
+/desktop/.build/
+/router/target/
+/packaging/macos/build/
+/packaging/macos/build-*/
+__pycache__/
+*.pyc
+.DS_Store
+/assets/demos/*.mp4

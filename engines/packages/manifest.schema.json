@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Aether Flash Engine Package Manifest",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "engine_family",
+    "version",
+    "source_repository",
+    "source_commit",
+    "python_version",
+    "minimum_macos",
+    "arch",
+    "archive_sha256",
+    "archive_size_bytes",
+    "archive_url",
+    "signature_ed25519"
+  ],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "engine_family": { "enum": ["splash-m1-m2", "splash-m3-plus"] },
+    "version": { "type": "string", "pattern": "^[A-Za-z0-9._-]+$" },
+    "source_repository": { "type": "string", "format": "uri" },
+    "source_commit": { "type": "string", "minLength": 40, "maxLength": 40 },
+    "python_version": { "type": "string" },
+    "minimum_macos": { "type": "string" },
+    "arch": { "enum": ["aarch64"] },
+    "archive_sha256": { "type": "string", "pattern": "^[0-9a-fA-F]{64}$" },
+    "archive_url": { "type": "string", "format": "uri-reference" },
+    "archive_size_bytes": { "type": "integer", "minimum": 1 },
+    "signature_ed25519": { "type": "string", "pattern": "^[0-9a-fA-F]{128}$" }
+  }
+}

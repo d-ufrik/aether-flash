@@ -1,0 +1,51 @@
+{
+  "schema_version": 1,
+  "component": "aether-flash-pi",
+  "status": "pinned-trimmed-Pi-and-Node-bundled; synthetic-bundled-Pi-to-Flash-trace-smoke-passes-locally-and-on-io-sun; real-inference-pending",
+  "upstream": {
+    "repository": "https://github.com/earendil-works/pi",
+    "tag": "v1.10.0",
+    "source_commit": "23b38e60d3506a7fefc2b31db65e680f4d7a8350",
+    "npm_package": "@earendil-works/pi-coding-agent",
+    "npm_version": "1.10.0",
+    "license": "MIT",
+    "npm_tarball_sha256": "a8b6f0e05aa30d86a01151faea1a5571b894783fb4c2aefc181005a119f2a7f4"
+  },
+  "node_minimum_version": "22.19.0",
+  "bundled_node_version": "22.23.3",
+  "bundled_node_archive": "node-v22.23.3-darwin-arm64.tar.gz",
+  "bundled_node_archive_sha256": "23b25245dcfb9af7262f8ff142e9e2e0af025368117329e7a7458a51e5922f53",
+  "bundled_node_executable_sha256": "9f3a50d499dd442db7d303c5b8b8ac61ca69d0b5048957674c2dd0fd3e406cf6",
+  "development_package_size_mib": 95,
+  "flash_patch": {
+    "path": "flash-trim-v1.10.0.patch",
+    "sha256": "90cebf83f67564857f44aa113af5f79c028a3d53e90355f4f49113a79036463e",
+    "tested_source_commit": "23b38e60d3506a7fefc2b31db65e680f4d7a8350"
+  },
+  "agent_data_root": "~/Library/Application Support/Aether Flash/pi/agent",
+  "provider_policy": {
+    "sole_provider": "aether-flash",
+    "credential_mode": "!printenv AETHER_FLASH_AGENT_KEY",
+    "stripped_cloud_env_vars": [
+      "OPENAI_API_KEY",
+      "ANTHROPIC_API_KEY",
+      "ANTHROPIC_AUTH_TOKEN",
+      "GEMINI_API_KEY",
+      "GOOGLE_API_KEY",
+      "OPENROUTER_API_KEY",
+      "XAI_API_KEY",
+      "GROQ_API_KEY",
+      "DEEPSEEK_API_KEY",
+      "MISTRAL_API_KEY",
+      "COHERE_API_KEY"
+    ],
+    "never_touches_user_pi_dir": true
+  },
+  "known_gaps": [
+    "The agents smoke uses fake client executables and a fake Splash protocol server; current real Codex, Claude Code, OpenCode, and Hermes release compatibility remains unverified.",
+    "Bundled Pi reaches the Flash router and records an attributed trace through Splash.",
+    "The supported model path is Flash-only; Pi's explicit /share can upload a session to Radius or GitHub and built-in shell tools can run user-requested network commands. Disclose or disable /share before public release.",
+    "The upstream build dependency tree reported npm advisories; affected packages and runtime relevance still need a documented review.",
+    "The development app is ad-hoc signed and not notarized."
+  ]
+}

@@ -1,0 +1,541 @@
+diff --git a/packages/ai/package.json b/packages/ai/package.json
+index 234f29d..1a1a0c0 100644
+--- a/packages/ai/package.json
++++ b/packages/ai/package.json
+@@ -74,7 +74,7 @@
+ 		"generate-model-catalog": "node catalog/generate.ts --strict --json-only --json-output ../../.artifacts/model-catalog",
+ 		"check:model-data": "node scripts/check-model-data.ts",
+ 		"build": "npm run generate-models && npm run build:offline",
+-		"build:offline": "npm run check:model-data && tsc -p tsconfig.build.json && node ../../scripts/package-files.mjs clean dist/providers/data && node ../../scripts/package-files.mjs copy src/providers/data dist/providers",
++		"build:offline": "tsc -p tsconfig.build.json",
+ 		"test": "vitest --run",
+ 		"prepublishOnly": "npm run clean && npm run build"
+ 	},
+diff --git a/packages/ai/src/compat.ts b/packages/ai/src/compat.ts
+index 5b0c184..36655ac 100644
+--- a/packages/ai/src/compat.ts
++++ b/packages/ai/src/compat.ts
+@@ -2,7 +2,7 @@
+  * Temporary compatibility entrypoint preserving the old global pi-ai API
+  * surface: api-dispatch `stream()`/`complete()` with env API key injection,
+  * the api-registry, generated catalog reads (`getModel`/`getModels`/
+- * `getProviders`), per-API lazy stream wrappers, and image generation.
++ * `getProviders`) and the OpenAI Completions transport used by Flash.
+  *
+  * Existing apps switch imports from "@earendil-works/pi-ai" to
+  * "@earendil-works/pi-ai/compat" unchanged; new code uses `createModels()`
+@@ -10,36 +10,11 @@
+  * ModelManager migration.
+  */
+ 
+-export * from "./api/anthropic-messages.lazy.ts";
+-export * from "./api/azure-openai-responses.lazy.ts";
+-export * from "./api/bedrock-converse-stream.lazy.ts";
+-export * from "./api/google-generative-ai.lazy.ts";
+-export * from "./api/google-interactions.lazy.ts";
+-export * from "./api/google-vertex.lazy.ts";
+-export * from "./api/mistral-conversations.lazy.ts";
+-export * from "./api/openai-codex-responses.lazy.ts";
+ export * from "./api/openai-completions.lazy.ts";
+-export * from "./api/openai-responses.lazy.ts";
+-export * from "./api/pi-messages.lazy.ts";
+ export * from "./env-api-keys.ts";
+-export * from "./image-models.ts";
+-export * from "./images.ts";
+-export * from "./images-api-registry.ts";
+ export * from "./index.ts";
+-export * from "./legacy-api-aliases.ts";
+-export * from "./providers/images/register-builtins.ts";
+-
+-import { anthropicMessagesApi } from "./api/anthropic-messages.lazy.ts";
+-import { azureOpenAIResponsesApi } from "./api/azure-openai-responses.lazy.ts";
+-import { bedrockConverseStreamApi } from "./api/bedrock-converse-stream.lazy.ts";
+-import { googleGenerativeAIApi } from "./api/google-generative-ai.lazy.ts";
+-import { googleInteractionsApi } from "./api/google-interactions.lazy.ts";
+-import { googleVertexApi } from "./api/google-vertex.lazy.ts";
+-import { mistralConversationsApi } from "./api/mistral-conversations.lazy.ts";
+-import { openAICodexResponsesApi } from "./api/openai-codex-responses.lazy.ts";
++
+ import { openAICompletionsApi } from "./api/openai-completions.lazy.ts";
+-import { openAIResponsesApi } from "./api/openai-responses.lazy.ts";
+-import { piMessagesApi } from "./api/pi-messages.lazy.ts";
+ import { getEnvApiKey } from "./env-api-keys.ts";
+ import type { ModelsApiStreamOptions } from "./models.ts";
+ import { builtinModels, getBuiltinModel, getBuiltinModels, getBuiltinProviders } from "./providers/all.ts";
+@@ -180,17 +155,7 @@ export function registerFauxProvider(options: RegisterFauxProviderOptions = {}):
+ }
+ 
+ const BUILTIN_APIS: [Api, ProviderStreams][] = [
+-	["anthropic-messages", anthropicMessagesApi()],
+ 	["openai-completions", openAICompletionsApi()],
+-	["openai-responses", openAIResponsesApi()],
+-	["openai-codex-responses", openAICodexResponsesApi()],
+-	["azure-openai-responses", azureOpenAIResponsesApi()],
+-	["google-generative-ai", googleGenerativeAIApi()],
+-	["google-vertex", googleVertexApi()],
+-	["google-interactions", googleInteractionsApi()],
+-	["mistral-conversations", mistralConversationsApi()],
+-	["bedrock-converse-stream", bedrockConverseStreamApi()],
+-	["pi-messages", piMessagesApi()],
+ ];
+ 
+ const builtinApiProviderInstances = new Map<Api, ReturnType<typeof getApiProvider>>();
+diff --git a/packages/ai/src/providers/all.ts b/packages/ai/src/providers/all.ts
+index 2993391..9c7ea79 100644
+--- a/packages/ai/src/providers/all.ts
++++ b/packages/ai/src/providers/all.ts
+@@ -1,53 +1,6 @@
+ import { CLASSIFIER_MODELS, IMAGE_MODELS, MODELS } from "../models.generated.ts";
+ import { type CreateModelsOptions, createModels, type MutableModels, type Provider } from "../models.ts";
+ import type { AnyModel, Api, ClassifierApi, ClassifierModel, ImageApi, ImageModel, Model } from "../types.ts";
+-import { amazonBedrockProvider } from "./amazon-bedrock.ts";
+-import { antLingProvider } from "./ant-ling.ts";
+-import { anthropicProvider } from "./anthropic.ts";
+-import { azureProvider } from "./azure.ts";
+-import { basetenProvider } from "./baseten.ts";
+-import { cerebrasProvider } from "./cerebras.ts";
+-import { cloudflareAIGatewayProvider } from "./cloudflare-ai-gateway.ts";
+-import { cloudflareWorkersAIProvider } from "./cloudflare-workers-ai.ts";
+-import modelDataManifest from "./data/.manifest.json" with { type: "json" };
+-import { deepseekProvider } from "./deepseek.ts";
+-import { fireworksProvider } from "./fireworks.ts";
+-import { githubCopilotProvider } from "./github-copilot.ts";
+-import { googleProvider } from "./google.ts";
+-import { googleAiUltraProvider } from "./google-ai-ultra.ts";
+-import { googleVertexProvider } from "./google-vertex.ts";
+-import { groqProvider } from "./groq.ts";
+-import { huggingfaceProvider } from "./huggingface.ts";
+-import { kimiCodingProvider } from "./kimi-coding.ts";
+-import { metaProvider } from "./meta.ts";
+-import { minimaxProvider } from "./minimax.ts";
+-import { minimaxCnProvider } from "./minimax-cn.ts";
+-import { mistralProvider } from "./mistral.ts";
+-import { moonshotaiProvider } from "./moonshotai.ts";
+-import { moonshotaiCnProvider } from "./moonshotai-cn.ts";
+-import { nvidiaProvider } from "./nvidia.ts";
+-import { openaiProvider } from "./openai.ts";
+-import { openaiCodexProvider } from "./openai-codex.ts";
+-import { opencodeProvider } from "./opencode.ts";
+-import { opencodeGoProvider } from "./opencode-go.ts";
+-import { openrouterProvider } from "./openrouter.ts";
+-import { qwenTokenPlanProvider } from "./qwen-token-plan.ts";
+-import { qwenTokenPlanCnProvider } from "./qwen-token-plan-cn.ts";
+-import { qwenTokenPlanIndividualProvider } from "./qwen-token-plan-individual.ts";
+-import { qwenTokenPlanIndividualCnProvider } from "./qwen-token-plan-individual-cn.ts";
+-import { radiusProvider } from "./radius.ts";
+-import { togetherProvider } from "./together.ts";
+-import { typesafeProvider } from "./typesafe.ts";
+-import { vercelAIGatewayProvider } from "./vercel-ai-gateway.ts";
+-import { xaiProvider } from "./xai.ts";
+-import { xiaomiProvider } from "./xiaomi.ts";
+-import { xiaomiTokenPlanAmsProvider } from "./xiaomi-token-plan-ams.ts";
+-import { xiaomiTokenPlanCnProvider } from "./xiaomi-token-plan-cn.ts";
+-import { xiaomiTokenPlanSgpProvider } from "./xiaomi-token-plan-sgp.ts";
+-import { zaiProvider } from "./zai.ts";
+-import { zaiCodingCnProvider } from "./zai-coding-cn.ts";
+-
+-export { googleAiUltraProvider, radiusProvider };
+ 
+ /** Providers present in the generated catalog. `KnownProvider` additionally
+  * includes purely dynamic providers (e.g. "radius") that have no static
+@@ -99,8 +52,7 @@ export function getBuiltinProviders(): BuiltinProvider[] {
+ 
+ /** Generation timestamp shared by all built-in provider catalogs. */
+ export function getBuiltinModelDataGeneratedAt(): number | undefined {
+-	const generatedAt = Date.parse(modelDataManifest.generatedAt);
+-	return Number.isNaN(generatedAt) ? undefined : generatedAt;
++	return undefined;
+ }
+ 
+ export function getBuiltinModels<TProvider extends BuiltinProvider>(
+@@ -139,51 +91,7 @@ export function getAllBuiltinModels<TProvider extends BuiltinProvider>(provider:
+  * (see `googleAiUltraProvider`).
+  */
+ export function builtinProviders(): Provider[] {
+-	return [
+-		amazonBedrockProvider(),
+-		antLingProvider(),
+-		anthropicProvider(),
+-		azureProvider(),
+-		basetenProvider(),
+-		cerebrasProvider(),
+-		cloudflareAIGatewayProvider(),
+-		cloudflareWorkersAIProvider(),
+-		deepseekProvider(),
+-		fireworksProvider(),
+-		githubCopilotProvider(),
+-		googleProvider(),
+-		googleVertexProvider(),
+-		groqProvider(),
+-		huggingfaceProvider(),
+-		kimiCodingProvider(),
+-		metaProvider(),
+-		minimaxProvider(),
+-		minimaxCnProvider(),
+-		mistralProvider(),
+-		moonshotaiProvider(),
+-		moonshotaiCnProvider(),
+-		nvidiaProvider(),
+-		openaiProvider(),
+-		openaiCodexProvider(),
+-		opencodeProvider(),
+-		opencodeGoProvider(),
+-		openrouterProvider(),
+-		qwenTokenPlanProvider(),
+-		qwenTokenPlanCnProvider(),
+-		qwenTokenPlanIndividualProvider(),
+-		qwenTokenPlanIndividualCnProvider(),
+-		radiusProvider(),
+-		togetherProvider(),
+-		typesafeProvider(),
+-		vercelAIGatewayProvider(),
+-		xaiProvider(),
+-		xiaomiProvider(),
+-		xiaomiTokenPlanAmsProvider(),
+-		xiaomiTokenPlanCnProvider(),
+-		xiaomiTokenPlanSgpProvider(),
+-		zaiProvider(),
+-		zaiCodingCnProvider(),
+-	];
++	return [];
+ }
+ 
+ /** A `Models` collection with every built-in provider registered. */
+diff --git a/packages/coding-agent/src/bun/runtime-setup.ts b/packages/coding-agent/src/bun/runtime-setup.ts
+index 20b6636..bf16dcc 100644
+--- a/packages/coding-agent/src/bun/runtime-setup.ts
++++ b/packages/coding-agent/src/bun/runtime-setup.ts
+@@ -1,12 +1,7 @@
+-import { bedrockProviderModule } from "@earendil-works/pi-ai/bedrock-provider";
+-import { registerBunOAuthFlows } from "@earendil-works/pi-ai/bun-oauth";
+-import { setBedrockProviderModule } from "@earendil-works/pi-ai/compat";
+ // Bun loads .wasm imports as files: embedded in compiled executables, evaluating to a readable path.
+ import quickjsWasmPath from "quickjs-wasi/quickjs.wasm";
+ import { APP_NAME, setEmbeddedQuickJSWasmPath } from "../config.ts";
+ 
+ process.title = APP_NAME;
+ process.emitWarning = (() => {}) as typeof process.emitWarning;
+-registerBunOAuthFlows();
+-setBedrockProviderModule(bedrockProviderModule);
+ setEmbeddedQuickJSWasmPath(quickjsWasmPath);
+diff --git a/packages/coding-agent/src/cli/args.ts b/packages/coding-agent/src/cli/args.ts
+index a06f72f..433a3b3 100644
+--- a/packages/coding-agent/src/cli/args.ts
++++ b/packages/coding-agent/src/cli/args.ts
+@@ -467,56 +467,10 @@ ${chalk.bold("Examples:")}
+   ${APP_NAME} --export session.jsonl output.html
+ 
+ ${chalk.bold("Environment Variables:")}
+-  ANTHROPIC_AUTH_TOKEN             - Anthropic bearer auth token
+-  ANTHROPIC_API_KEY                - Anthropic Claude API key
+-  ANTHROPIC_OAUTH_TOKEN            - Anthropic OAuth token (alternative to API key)
+-  ANT_LING_API_KEY                 - Ant Ling API key
+-  OPENAI_API_KEY                   - OpenAI GPT API key
+-  AZURE_OPENAI_API_KEY             - Azure OpenAI API key
+-  AZURE_OPENAI_BASE_URL            - Azure OpenAI/Cognitive Services base URL (e.g. https://{resource}.openai.azure.com)
+-  AZURE_OPENAI_RESOURCE_NAME       - Azure OpenAI resource name (alternative to base URL)
+-  AZURE_OPENAI_API_VERSION         - Azure OpenAI API version (default: v1)
+-  AZURE_OPENAI_DEPLOYMENT_NAME_MAP - Azure OpenAI model=deployment map (comma-separated)
+-  DEEPSEEK_API_KEY                 - DeepSeek API key
+-  NVIDIA_API_KEY                   - NVIDIA NIM API key
+-  GEMINI_API_KEY                   - Google Gemini API key
+-  GROQ_API_KEY                     - Groq API key
+-  CEREBRAS_API_KEY                 - Cerebras API key
+-  XAI_API_KEY                      - xAI Grok API key
+-  FIREWORKS_API_KEY                - Fireworks API key
+-  TOGETHER_API_KEY                 - Together AI API key
+-  BASETEN_API_KEY                  - Baseten API key
+-  OPENROUTER_API_KEY               - OpenRouter API key
+-  AI_GATEWAY_API_KEY               - Vercel AI Gateway API key
+-  ZAI_API_KEY                      - ZAI Coding Plan API key (Global)
+-  ZAI_CODING_CN_API_KEY            - ZAI Coding Plan API key (China)
+-  MISTRAL_API_KEY                  - Mistral API key
+-  MINIMAX_API_KEY                  - MiniMax API key
+-  MOONSHOT_API_KEY                 - Moonshot AI API key
+-  OPENCODE_API_KEY                 - OpenCode Zen/OpenCode Go API key
+-  KIMI_API_KEY                     - Kimi For Coding API key
+-  META_API_KEY                     - Meta Model API key
+-  CLOUDFLARE_API_KEY               - Cloudflare API token (Workers AI and AI Gateway)
+-  CLOUDFLARE_ACCOUNT_ID            - Cloudflare account id (required for both)
+-  CLOUDFLARE_GATEWAY_ID            - Cloudflare AI Gateway slug (required for AI Gateway)
+-  QWEN_TOKEN_PLAN_TEAM_API_KEY     - Qwen Token Plan Team API key (international region)
+-  QWEN_TOKEN_PLAN_TEAM_CN_API_KEY  - Qwen Token Plan Team API key (China region)
+-  QWEN_TOKEN_PLAN_INDIVIDUAL_API_KEY - Qwen Token Plan Individual API key (international region)
+-  QWEN_TOKEN_PLAN_INDIVIDUAL_CN_API_KEY - Qwen Token Plan Individual API key (China region)
+-  XIAOMI_API_KEY                   - Xiaomi MiMo API key (api.xiaomimimo.com billing)
+-  XIAOMI_TOKEN_PLAN_CN_API_KEY     - Xiaomi MiMo Token Plan API key (China region)
+-  XIAOMI_TOKEN_PLAN_AMS_API_KEY    - Xiaomi MiMo Token Plan API key (Amsterdam region)
+-  XIAOMI_TOKEN_PLAN_SGP_API_KEY    - Xiaomi MiMo Token Plan API key (Singapore region)
+-  AWS_PROFILE                      - AWS profile for Amazon Bedrock
+-  AWS_ACCESS_KEY_ID                - AWS access key for Amazon Bedrock
+-  AWS_SECRET_ACCESS_KEY            - AWS secret key for Amazon Bedrock
+-  AWS_BEARER_TOKEN_BEDROCK         - Bedrock API key (bearer token)
+-  AWS_REGION                       - AWS region for Amazon Bedrock (e.g., us-east-1)
++  AETHER_FLASH_AGENT_KEY           - Temporary Flash router key supplied by Aether Flash
+   ${ENV_AGENT_DIR.padEnd(32)} - Config directory (default: ~/${CONFIG_DIR_NAME}/agent, overridden by --agent-dir)
+   ${ENV_SESSION_DIR.padEnd(32)} - Session storage directory (overridden by --session-dir)
+-  PI_PACKAGE_DIR                   - Override package directory (for Nix/Guix store paths)
+-  PI_OFFLINE                       - Disable startup network operations when set to 1/true/yes
+-  PI_SELF_UPDATE_COMMAND           - Command pi update runs to update pi itself ({packageName}, {version}, {installSpec})
++  PI_OFFLINE                       - Disable startup model-network operations
+   PI_SHARE_VIEWER_URL              - Base URL for /share command (default: https://pi.dev/session/)
+ 
+ ${chalk.bold("Built-in Tool Names:")}
+diff --git a/packages/coding-agent/src/core/auth-guidance.ts b/packages/coding-agent/src/core/auth-guidance.ts
+index 9782cda..370b546 100644
+--- a/packages/coding-agent/src/core/auth-guidance.ts
++++ b/packages/coding-agent/src/core/auth-guidance.ts
+@@ -1,25 +1,15 @@
+-import { join } from "node:path";
+-import { getDocsPath } from "../config.ts";
+-
+-const UNKNOWN_PROVIDER = "unknown";
+-
+ export function getProviderLoginHelp(): string {
+-	return [
+-		"Use /login to log into a provider via OAuth or API key. See:",
+-		`  ${join(getDocsPath(), "providers.md")}`,
+-		`  ${join(getDocsPath(), "models.md")}`,
+-	].join("\n");
++	return "Launch Pi from Aether Flash so it can connect to the selected local model.";
+ }
+ 
+ export function formatNoModelsAvailableMessage(): string {
+-	return `No models available. ${getProviderLoginHelp()}`;
++	return "No Flash model is configured. Start Pi from Aether Flash after selecting a model.";
+ }
+ 
+ export function formatNoModelSelectedMessage(): string {
+-	return `No model selected.\n\n${getProviderLoginHelp()}\n\nThen use /model to select a model.`;
++	return "No Flash model is selected. Start Pi from the Aether Flash menu.";
+ }
+ 
+ export function formatNoApiKeyFoundMessage(provider: string): string {
+-	const providerDisplay = provider === UNKNOWN_PROVIDER ? "the selected model" : provider;
+-	return `No API key found for ${providerDisplay}.\n\n${getProviderLoginHelp()}`;
++	return `Aether Flash could not authenticate the selected local model. Restart Pi from the Aether Flash menu.`;
+ }
+diff --git a/packages/coding-agent/src/core/extensions/virtual-modules.ts b/packages/coding-agent/src/core/extensions/virtual-modules.ts
+index 3c30317..bb12723 100644
+--- a/packages/coding-agent/src/core/extensions/virtual-modules.ts
++++ b/packages/coding-agent/src/core/extensions/virtual-modules.ts
+@@ -1,7 +1,4 @@
+ import * as bundledPiAgentCore from "@earendil-works/pi-agent-core";
+-import * as bundledPiAiModels from "@earendil-works/pi-ai/models";
+-import * as bundledPiAiOauth from "@earendil-works/pi-ai/oauth";
+-import * as bundledPiAiProviders from "@earendil-works/pi-ai/providers/all";
+ import * as bundledPiTui from "@earendil-works/pi-tui";
+ import * as bundledTypebox from "typebox";
+ import * as bundledTypeboxCompile from "typebox/compile";
+@@ -27,16 +24,10 @@ export const VIRTUAL_MODULES: Record<string, unknown> = {
+ 	// re-exports keep working.
+ 	"@earendil-works/pi-ai": bundledPiAiExtensionView,
+ 	"@earendil-works/pi-ai/compat": bundledPiAiExtensionView,
+-	"@earendil-works/pi-ai/models": bundledPiAiModels,
+-	"@earendil-works/pi-ai/oauth": bundledPiAiOauth,
+-	"@earendil-works/pi-ai/providers/all": bundledPiAiProviders,
+ 	"@earendil-works/pi-coding-agent": bundledPiCodingAgent,
+ 	"@mariozechner/pi-agent-core": bundledPiAgentCore,
+ 	"@mariozechner/pi-tui": bundledPiTui,
+ 	"@mariozechner/pi-ai": bundledPiAiExtensionView,
+ 	"@mariozechner/pi-ai/compat": bundledPiAiExtensionView,
+-	"@mariozechner/pi-ai/models": bundledPiAiModels,
+-	"@mariozechner/pi-ai/oauth": bundledPiAiOauth,
+-	"@mariozechner/pi-ai/providers/all": bundledPiAiProviders,
+ 	"@mariozechner/pi-coding-agent": bundledPiCodingAgent,
+ };
+diff --git a/packages/coding-agent/src/core/model-runtime.ts b/packages/coding-agent/src/core/model-runtime.ts
+index 08d6474..3d03422 100644
+--- a/packages/coding-agent/src/core/model-runtime.ts
++++ b/packages/coding-agent/src/core/model-runtime.ts
+@@ -57,8 +57,6 @@ import {
+ 	type SimpleStreamOptions,
+ 	type StreamOptions,
+ } from "@earendil-works/pi-ai";
+-import * as builtinProviderCatalog from "@earendil-works/pi-ai/providers/all";
+-import { personalizeOpenRouterCatalog } from "@earendil-works/pi-ai/providers/openrouter";
+ import {
+ 	assertChatModel,
+ 	assertClassifierInputSupported,
+@@ -70,7 +68,6 @@ import {
+ import { getAgentDir } from "../config.ts";
+ import { operationSignal, raceWithAbortSignal } from "../utils/abort.ts";
+ import { AuthStorage as DefaultAuthStorage } from "./auth-storage.ts";
+-import { PI_GOOGLE_AI_ULTRA_CLIENT } from "./client-identity.ts";
+ import { ModelConfig } from "./model-config.ts";
+ import { FileModelsStore, InMemoryCodingAgentModelsStore } from "./models-store.ts";
+ import {
+@@ -83,7 +80,6 @@ import {
+ 	resolveConfiguredModelHeaders,
+ 	validateExtensionProvider,
+ } from "./provider-composer.ts";
+-import { withPersonalizedCatalog, withRemoteCatalog } from "./remote-catalog-provider.ts";
+ import { RuntimeCredentials } from "./runtime-credentials.ts";
+ import {
+ 	createVirtualModel,
+@@ -226,23 +222,7 @@ export class ModelRuntime implements Models {
+ 			(modelsPath
+ 				? new FileModelsStore(options.modelsStorePath ?? join(dirname(modelsPath), "models-store.json"))
+ 				: new InMemoryCodingAgentModelsStore());
+-		const builtinModelDataGeneratedAt = builtinProviderCatalog.getBuiltinModelDataGeneratedAt();
+-		const providers = [
+-			...builtinProviderCatalog.builtinProviders(),
+-			builtinProviderCatalog.googleAiUltraProvider(PI_GOOGLE_AI_ULTRA_CLIENT),
+-		].map((provider) => {
+-			if (provider.id === "radius") return provider;
+-			// OpenRouter narrows the catalog to the models, limits and prices of the user's key.
+-			if (provider.id === "openrouter") {
+-				return withPersonalizedCatalog(
+-					provider,
+-					personalizeOpenRouterCatalog,
+-					options.catalogBaseUrl,
+-					builtinModelDataGeneratedAt,
+-				);
+-			}
+-			return withRemoteCatalog(provider, options.catalogBaseUrl, builtinModelDataGeneratedAt);
+-		});
++		const providers: Provider[] = [];
+ 		const runtime = new ModelRuntime(
+ 			credentials,
+ 			config,
+@@ -251,7 +231,6 @@ export class ModelRuntime implements Models {
+ 			providers,
+ 			process.env.PI_OFFLINE === undefined,
+ 		);
+-		runtime.configureRadiusProviders();
+ 		runtime.rebuildProviders();
+ 		const refreshFromNetwork = runtime.modelNetworkEnabled && options.allowModelNetwork === true;
+ 		const controller =
+@@ -272,23 +251,6 @@ export class ModelRuntime implements Models {
+ 		return runtime;
+ 	}
+ 
+-	private configureRadiusProviders(): void {
+-		this.builtins.clear();
+-		for (const [providerId, provider] of this.defaultBuiltins) this.builtins.set(providerId, provider);
+-		for (const providerId of this.config.getProviderIds()) {
+-			const config = this.config.getProvider(providerId);
+-			if (config?.oauth !== "radius" || !config.baseUrl) continue;
+-			this.builtins.set(
+-				providerId,
+-				builtinProviderCatalog.radiusProvider({
+-					id: providerId,
+-					name: config.name ?? providerId,
+-					gateway: config.baseUrl.replace(/\/v1\/?$/u, ""),
+-				}),
+-			);
+-		}
+-	}
+-
+ 	private providerIds(): Set<string> {
+ 		return new Set([
+ 			...this.builtins.keys(),
+@@ -893,7 +855,6 @@ export class ModelRuntime implements Models {
+ 
+ 	async refresh(options: ModelsRefreshOptions = {}): Promise<ModelsRefreshResult> {
+ 		this.config = await ModelConfig.load(this.modelsPath);
+-		this.configureRadiusProviders();
+ 		if (options.providers) {
+ 			for (const providerId of new Set(options.providers)) this.recomposeProvider(providerId);
+ 			this.updateModelSnapshot();
+diff --git a/scripts/build-coding-agent-bundle.mjs b/scripts/build-coding-agent-bundle.mjs
+index cf5580c..72fffb8 100644
+--- a/scripts/build-coding-agent-bundle.mjs
++++ b/scripts/build-coding-agent-bundle.mjs
+@@ -143,8 +143,6 @@ for (const entry of [
+ 	join(codingAgentDistDir, "rpc-entry.js"),
+ 	join(codingAgentDistDir, "utils", "image-resize-worker.js"),
+ 	join(codingAgentDistDir, "extensions", "codemode", "worker.js"),
+-	join(aiDistDir, "api", "bedrock-converse-stream.js"),
+-	join(aiDistDir, "auth", "oauth", "anthropic.js"),
+ ]) {
+ 	if (!existsSync(entry)) {
+ 		throw new Error(`Bundle input is missing: ${relative(repoRoot, entry)}. Build the workspace packages first.`);
+@@ -167,46 +165,21 @@ const mainResult = await build({
+ 	splitting: true,
+ });
+ 
+-const bedrockLoaderOutput = findContainingOutput(mainResult.metafile, "packages/ai/dist/api/bedrock-converse-stream.lazy.js");
+-const oauthLoaderOutput = findContainingOutput(mainResult.metafile, "packages/ai/dist/auth/oauth/load.js");
+ const imageResizeOutput = findContainingOutput(mainResult.metafile, "packages/coding-agent/dist/utils/image-resize.js");
+ const configOutput = findContainingOutput(mainResult.metafile, "packages/coding-agent/dist/config.js");
+-if (dirname(bedrockLoaderOutput) !== dirname(oauthLoaderOutput)) {
+-	throw new Error("Bedrock and OAuth lazy loaders were emitted into different directories");
+-}
+ 
+ // These implementations are reached through variable-specifier imports or a
+ // worker URL, so the main bundle cannot follow them. Emit one self-contained
+ // file per implementation beside the code that resolves it.
+ const lazyEntryPoints = {
+-	anthropic: join(aiDistDir, "auth", "oauth", "anthropic.js"),
+-	"bedrock-converse-stream": join(aiDistDir, "api", "bedrock-converse-stream.js"),
+-	"github-copilot": join(aiDistDir, "auth", "oauth", "github-copilot.js"),
+-	"google-ai-ultra": join(aiDistDir, "auth", "oauth", "google-ai-ultra.js"),
+ 	"image-resize-worker": join(codingAgentDistDir, "utils", "image-resize-worker.js"),
+-	"kimi-coding": join(aiDistDir, "auth", "oauth", "kimi-coding.js"),
+-	meta: join(aiDistDir, "auth", "oauth", "meta.js"),
+-	"openai-chatgpt": join(aiDistDir, "auth", "oauth", "openai-chatgpt.js"),
+-	"openai-codex": join(aiDistDir, "auth", "oauth", "openai-codex.js"),
+-	openrouter: join(aiDistDir, "auth", "oauth", "openrouter.js"),
+-	radius: join(aiDistDir, "auth", "oauth", "radius.js"),
+-	xai: join(aiDistDir, "auth", "oauth", "xai.js"),
+ };
+ 
+-// Every OAuth flow loaded through importOAuthModule() must have a lazy entry,
+-// otherwise the flow fails at runtime with a missing module error.
+-const oauthLoadSource = readFileSync(join(repoRoot, "packages", "ai", "src", "auth", "oauth", "load.ts"), "utf8");
+-for (const match of oauthLoadSource.matchAll(/importOAuthModule\("\.\/([^"]+)\.ts"\)/g)) {
+-	if (!(match[1] in lazyEntryPoints)) {
+-		throw new Error(`OAuth flow "${match[1]}" is lazily imported but has no lazy bundle entry`);
+-	}
+-}
+-
+ const lazyResult = await build({
+ 	...commonBuildOptions(),
+ 	entryNames: "[name]",
+ 	entryPoints: lazyEntryPoints,
+-	outdir: dirname(bedrockLoaderOutput),
++	outdir: dirname(imageResizeOutput),
+ 	splitting: false,
+ });
+ 
+@@ -219,7 +192,7 @@ const codemodeWorkerResult = await build({
+ 	banner: undefined,
+ 	entryNames: "[name]",
+ 	entryPoints: { "codemode-worker": join(codingAgentDistDir, "extensions", "codemode", "worker.js") },
+-	outdir: dirname(bedrockLoaderOutput),
++	outdir: dirname(imageResizeOutput),
+ 	splitting: false,
+ });
+ for (const [outputPath, output] of Object.entries(codemodeWorkerResult.metafile.outputs)) {
+@@ -234,12 +207,12 @@ for (const [outputPath, output] of Object.entries(codemodeWorkerResult.metafile.
+ 	}
+ }
+ 
+-const imageResizeWorkerOutput = resolve(dirname(bedrockLoaderOutput), "image-resize-worker.js");
++const imageResizeWorkerOutput = resolve(dirname(imageResizeOutput), "image-resize-worker.js");
+ if (dirname(imageResizeOutput) !== dirname(imageResizeWorkerOutput)) {
+ 	throw new Error("Image resize implementation and worker were emitted into different directories");
+ }
+ // getCodemodeWorkerUrl() in config.ts resolves the worker next to its own chunk.
+-if (dirname(configOutput) !== dirname(bedrockLoaderOutput)) {
++if (dirname(configOutput) !== dirname(imageResizeOutput)) {
+ 	throw new Error("config.ts and the codemode worker were emitted into different directories");
+ }
+ 
+diff --git a/packages/coding-agent/src/modes/print-mode.ts b/packages/coding-agent/src/modes/print-mode.ts
+index 30f464e..332615d 100644
+--- a/packages/coding-agent/src/modes/print-mode.ts
++++ b/packages/coding-agent/src/modes/print-mode.ts
+@@ -146,7 +146,10 @@ export async function runPrintMode(runtimeHost: AgentSessionRuntime, options: Pr
+ 			const state = session.state;
+ 			const lastMessage = state.messages[state.messages.length - 1];
+ 
+-			if (lastMessage?.role === "assistant") {
++			if (lastMessage?.role !== "assistant") {
++				console.error("No assistant response was returned. Check Flash Usage and the model context size.");
++				exitCode = 1;
++			} else {
+ 				const assistantMsg = lastMessage as AssistantMessage;
+ 				if (assistantMsg.stopReason === "error" || assistantMsg.stopReason === "aborted") {
+ 					console.error(assistantMsg.errorMessage || `Request ${assistantMsg.stopReason}`);

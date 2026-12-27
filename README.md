@@ -1,0 +1,75 @@
+# Aether Flash
+
+**Fast, zero-config local coding models on Apple Silicon — powered by Splash + DFlash2 speculative decoding.**
+
+Aether Flash is a native macOS menu bar app and local OpenAI/Anthropic-compatible router built for developers who want frontier-class local coding models (`Qwen4-35B-A3B` with DFlash2) running at **44–100+ tok/s** on 16 GB to 128 GB Apple Silicon Macs — with bundled **Aether Pi** and one-command integration for **Codex**, **Claude Code**, **OpenCode**, and **Hermes**.
+
+---
+
+## Real-Time Speed Demos (1:1 Unedited)
+
+Same 512-token Python CLI prompt (`todo.py` with `add`, `list`, `done`) recorded in **1:1 real time** against live Aether Flash instances:
+
+### Apple M2 Max · 64 GB — `Qwen4-35B-A3B` (`Ora-3.5bpw + DFlash2`) — **92.7 tok/s** (`128 ms` TTFT)
+![Aether Flash on Apple M2 Max 64 GB](assets/demos/flash-m2-max-64gb.gif)
+
+### Apple M4 · 16 GB — `Qwen4-35B-A3B` (`Ora-2.6bpw + DFlash2`) — **80.0 tok/s** (`835 ms` TTFT)
+![Aether Flash on Apple M4 16 GB](assets/demos/flash-m4-16gb.gif)
+
+### Apple M1 · 16 GB — `Qwen4-35B-A3B` (`Ora-2.6bpw + DFlash2`) — **43.8 tok/s** (`1347 ms` TTFT)
+![Aether Flash on Apple M1 16 GB](assets/demos/flash-m1-16gb.gif)
+
+---
+
+## Measured Hardware Benchmarks (Splash + DFlash2)
+
+| Apple Silicon Mac | Unified RAM | Default Model + DFlash2 Draft | Context | Coding 384 tok | Structured Tool Call |
+|---|---:|---|---:|---:|---|
+| **Apple M2 Max** | 64 GB | `Qwen4-35B-A3B` (`Ora-3.5bpw`) | 131K | **100.1 tok/s** (`111 ms` TTFT) | **PASS** (`167.9 tok/s`) |
+| **Apple M4** | 16 GB | `Qwen4-35B-A3B` (`Ora-2.6bpw`) | 80K | **53.3 tok/s** (`568 ms` TTFT) | **PASS** (`46.3 tok/s`) |
+| **Apple M1** | 16 GB | `Qwen4-35B-A3B` (`Ora-2.6bpw`) | 80K | **25.7 tok/s** (`956 ms` TTFT) | **PASS** (`24.0 tok/s`) |
+
+---
+
+## Key Features
+
+- **Native macOS Menu Bar App (`Aether Flash.app`):** Compact SwiftUI console + live menu bar popover with RAM usage bar, 24h token count, measured decode `tok/s`, and `Start / Stop / Restart` controls.
+- **Curated DFlash2 Model Catalog:** Automatic hardware-tier recommendations (`Ora-2.6bpw` on 16–23 GB Macs, `Ora-3.5bpw` on 24 GB+ Macs) with fast, account-free CDN downloads and automatic startup warmup.
+- **Bundled Aether Pi:** Pre-configured, strictly isolated local coding agent inside Flash's built-in terminal with `/cd <path>` project switching and zero startup warnings.
+- **One-Command External Agents:** Install the resilient `aether-flash` shell CLI in `~/.zshrc` / `~/.bashrc` from **Settings → Terminal CLI**, then run:
+  ```bash
+  aether-flash codex
+  aether-flash claude
+  aether-flash opencode
+  aether-flash hermes
+  aether-flash aether-pi
+  ```
+- **Smart Dual-Listener Networking:** Automatically manages an internal loopback port for local tools and optionally toggles a separate authenticated LAN listener (`0.0.0.0`) with zero restart.
+- **In-App Sparkle 2 Updates:** Signed Ed25519 updates directly from the menu bar.
+
+---
+
+## Requirements
+
+- **Apple Silicon Mac** (M1 / M2 / M3 / M4, **16 GB+ unified memory**)
+- **macOS 26.4+**
+- **To build from source:** Rust toolchain (`cargo`), Xcode Command Line Tools (`swift`), Node.js 22.19+, and Python 3.11+
+
+---
+
+## Building From Source
+
+```bash
+# 1. Build the bundled Aether Pi runtime (clones pinned upstream Pi + applies patches)
+./agents/pi/build-pi.sh
+
+# 2. Fetch or build the pinned Splash runtimes (see engines/README.md)
+#    Places splash-m1-m2 and splash-m3-plus tarballs under engines/artifacts/
+
+# 3. Build Aether Flash.app and styled DMG
+./packaging/macos/build-flash.sh --dmg
+```
+
+## License
+
+See `LICENSE` and third-party notices for bundled components (`Splash`, `Pi`, `Node.js`, `wterm`, `Sparkle`).

@@ -1,0 +1,2352 @@
+import AppKit
+import Charts
+import SwiftUI
+
+enum FlashPage: String, CaseIterable, Identifiable {
+    case overview = "Overview"
+    case usage = "Usage"
+    case models = "Models"
+    case agents = "Agents"
+    case settings = "Settings"
+
+    var id: String { rawValue }
+    var symbol: String {
+        switch self {
+        case .overview: "gauge.medium"
+        case .usage: "chart.bar"
+        case .models: "cube.box"
+        case .agents: "terminal"
+        case .settings: "gearshape"
+        }
+    }
+}
+
+enum AgentsSubtab: String, CaseIterable, Identifiable {
+    case tools = "Tools"
+    case terminal = "Terminal"
+
+    var id: String { rawValue }
+    var symbol: String {
+        switch self {
+        case .tools: "cpu"
+        case .terminal: "terminal"
+        }
+    }
+}
+
+struct BannerNotice: Equatable {
+    enum Kind { case info, success, error }
+    let kind: Kind
+    let text: String
+}
+
+/// Single shared @MainActor store used by both the menu bar and the native
+/// console window. Eliminates duplicate polling and pauses heavy Usage/Catalog
+/// fetches when the main window is hidden.
+@MainActor
+final class FlashAppStore: ObservableObject {
+    @Published var page: FlashPage = .overview
+    @Published var agentsTab: AgentsSubtab = .tools
+    @Published var isWindowVisible = false
+
+    @Published var health: FlashHealth?
+    @Published var hardware: HostHardware?
+    @Published var engine: EngineStatus?
+    @Published var enginePackages: EnginePackageInventory?
+    @Published var catalog: [CatalogModel] = []
+    @Published var recommendation: CatalogRecommendation?
+    @Published var summary: UsageSummary?
+    @Published var byModel: [UsageAggregate] = []
+    @Published var byClient: [UsageAggregate] = []
+    @Published var series: [UsageAggregate] = []
+    @Published var usageTruncated = false
+    @Published var traces: [UsageTrace] = []
+    @Published var settings: FlashSettings?
+    @Published var networkStatus: NetworkStatus?
+    @Published var isTogglingLAN = false
+    @Published var downloads: [String: ModelDownload] = [:]
+    @Published var pendingDownloads: Set<String> = []
+
+    var hasModelFeed: Bool {
+        guard let url = settings?.cdnBaseURL else { return false }
+        return URL(string: url)?.host.map { !$0.hasSuffix(".invalid") } ?? false
+    }
+
+    var displayVersion: String? {
+        if let bundleVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
+           !bundleVersion.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return bundleVersion
+        }
+        if let routerVersion = health?.version, !routerVersion.isEmpty {
+            return routerVersion
+        }
+        return nil
+    }
+
+    // Usage filter state
+    @Published var range = "24h"
+    @Published var search = ""
+    @Published var traceStatus = ""
+    @Published var traceOffset = 0
+
+    // Settings draft state
+    @Published var modelDirectory = ""
+    @Published var contextLimit = ""
+    @Published var concurrentRequests = "4"
+    @Published var allowLAN: Bool
+
+    // Feedback & UI state
+    @Published var notice: BannerNotice?
+    @Published var isRefreshing = false
+    @Published var isPreparingCommand = false
+    @Published var modelActionInProgress = false
+    @Published var copiedAgent: String?
+    @Published var installedExternalAgents: [String: Bool] = [:]
+    @Published var autoStartModelAlias: String? = nil
+    @Published var pendingLaunchAgent: String? = nil
+    @Published var isStartingForLaunch = false
+    @Published var zshCLIInstalled: Bool = ShellIntegration.isInstalled(in: .zsh)
+    @Published var bashCLIInstalled: Bool = ShellIntegration.isInstalled(in: .bash)
+
+    func refreshShellCLIStatus() {
+        zshCLIInstalled = ShellIntegration.isInstalled(in: .zsh)
+        bashCLIInstalled = ShellIntegration.isInstalled(in: .bash)
+    }
+
+    func installShellCLI(profiles: [ShellProfile]) {
+        do {
+            try ShellIntegration.install(in: profiles)
+            refreshShellCLIStatus()
+            let names = profiles.map(\.displayName).joined(separator: " and ")
+            showNotice(.success, "Installed `aether-flash` command in \(names). Open a new terminal and run `aether-flash codex`.", autoDismiss: true)
+        } catch {
+            showNotice(.error, "Could not update shell profile: \(error.localizedDescription)")
+        }
+    }
+
+    func removeShellCLI(profiles: [ShellProfile]) {
+        do {
+            try ShellIntegration.uninstall(from: profiles)
+            refreshShellCLIStatus()
+            showNotice(.info, "Removed `aether-flash` CLI from shell profiles.", autoDismiss: true)
+        } catch {
+            showNotice(.error, "Could not update shell profile: \(error.localizedDescription)")
+        }
+    }
+
+    private var autoStartAttempted = false
+    private var showingRefreshError = false
+    private var noticeDismissTask: Task<Void, Never>?
+    private var pollTask: Task<Void, Never>?
+
+    let client: FlashClient
+    let router: RouterProcess
+    let terminal = TerminalWorkspace()
+    var onLaunchPi: (() -> Void)?
+
+    init(client: FlashClient, router: RouterProcess) {
+        self.client = client
+        self.router = router
+        self.allowLAN = router.allowLAN
+        self.installedExternalAgents = Self.probeInstalledAgents()
+        self.autoStartModelAlias = Self.loadAutoStartAlias(from: router.supportDir)
+    }
+
+    private static func autoStartFileURL(in supportDir: URL) -> URL {
+        supportDir.appendingPathComponent("autostart.json")
+    }
+
+    private static func loadAutoStartAlias(from supportDir: URL) -> String? {
+        let url = autoStartFileURL(in: supportDir)
+        guard let data = try? Data(contentsOf: url),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: String],
+              let alias = obj["alias"], !alias.isEmpty else {
+            return nil
+        }
+        return alias
+    }
+
+    func setAutoStartModel(_ model: CatalogModel, enabled: Bool) {
+        let url = Self.autoStartFileURL(in: router.supportDir)
+        if enabled {
+            // Strictly single-model: replacing the single stored alias disables any previous model.
+            autoStartModelAlias = model.alias
+            let payload = ["alias": model.alias, "engine_id": model.engineId]
+            if let data = try? JSONSerialization.data(withJSONObject: payload, options: [.prettyPrinted]) {
+                try? data.write(to: url, options: .atomic)
+            }
+            showNotice(.success, "\(Self.displayName(for: model)) will run automatically when Aether Flash starts.", autoDismiss: true)
+        } else if autoStartModelAlias == model.alias {
+            autoStartModelAlias = nil
+            try? FileManager.default.removeItem(at: url)
+            showNotice(.info, "Run on startup disabled.", autoDismiss: true)
+        }
+    }
+
+    private func runAutoStartIfConfigured() async {
+        guard !autoStartAttempted else { return }
+        guard let targetAlias = autoStartModelAlias, !catalog.isEmpty else { return }
+        autoStartAttempted = true
+        let phase = engine?.phase ?? "stopped"
+        guard phase == "stopped" else { return }
+        guard let match = catalog.first(where: { $0.alias == targetAlias && $0.installed == true }) else { return }
+        await startModel(match)
+    }
+
+    var installedValidatedModels: [CatalogModel] {
+        catalog.filter { $0.eligibleOnHost && $0.installed == true && $0.validated == true }
+    }
+
+    var hasUnsavedSettings: Bool {
+        let savedDir = settings?.modelsDir ?? ""
+        let savedCtx = settings?.defaultMaxContext.map { "\($0)" } ?? ""
+        let savedConc = settings?.defaultMaxConcurrentRequests.map { "\($0)" } ?? "4"
+        return modelDirectory != savedDir
+            || contextLimit != savedCtx
+            || concurrentRequests != savedConc
+    }
+
+    func startPolling() {
+        guard pollTask == nil else { return }
+        pollTask = Task { [weak self] in
+            guard let self else { return }
+            await self.refresh(forceAll: true)
+            await self.runAutoStartIfConfigured()
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(3))
+                guard !Task.isCancelled else { return }
+                await self.refresh(forceAll: false)
+            }
+        }
+    }
+
+    func stopPolling() {
+        pollTask?.cancel()
+        pollTask = nil
+    }
+
+    func showNotice(_ kind: BannerNotice.Kind, _ text: String, autoDismiss: Bool = false) {
+        noticeDismissTask?.cancel()
+        notice = BannerNotice(kind: kind, text: text)
+        if autoDismiss {
+            noticeDismissTask = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(4))
+                guard !Task.isCancelled else { return }
+                if self?.notice?.text == text { self?.notice = nil }
+            }
+        }
+    }
+
+    func refresh(forceAll: Bool = false) async {
+        guard !isRefreshing else { return }
+        isRefreshing = true
+        defer { isRefreshing = false }
+        do {
+            // Core status always refreshed (powers both menu bar and window)
+            async let healthReq = client.health()
+            async let engineReq = client.engineStatus()
+            let (h, e) = try await (healthReq, engineReq)
+            health = h
+            engine = e
+
+            if hardware == nil {
+                hardware = try? await client.hardware()
+            }
+
+            // Only fetch heavier page-scoped endpoints when window is visible or forced
+            if isWindowVisible || forceAll || catalog.isEmpty {
+                async let catReq = client.catalog()
+                async let pkgReq = client.enginePackages()
+                async let recReq: CatalogRecommendation? = try? await client.catalogRecommendation()
+                let (cat, pkg, rec) = try await (catReq, pkgReq, recReq)
+                catalog = cat.models
+                enginePackages = pkg
+                if let rec { recommendation = rec }
+            }
+
+            if isWindowVisible && (page == .overview || page == .usage || forceAll) {
+                summary = try await client.usageSummary(range: range)
+            }
+
+            if isWindowVisible && (page == .usage || forceAll) {
+                async let mReq = client.usageByModel(range: range)
+                async let cReq = client.usageByClient(range: range)
+                async let sReq = client.usageSeries(range: range)
+                async let tReq = client.traces(range: range, query: search, status: traceStatus, offset: traceOffset)
+                let (m, c, s, t) = try await (mReq, cReq, sReq, tReq)
+                byModel = m.rows
+                byClient = c.rows
+                series = s.rows
+                usageTruncated = m.truncated || c.truncated || s.truncated
+                traces = t
+            }
+
+            if isWindowVisible && page == .models {
+                let jobs = try await client.modelDownloads()
+                downloads = Dictionary(uniqueKeysWithValues: jobs.filter { $0.kind == "model" }.map { ($0.id, $0) })
+            }
+
+            if settings == nil || (isWindowVisible && (page == .overview || page == .models || page == .settings || forceAll)) {
+                let loadDraft = page != .settings || settings == nil
+                let fetched = try await client.settings()
+                settings = fetched
+                if loadDraft {
+                    resetSettingsDrafts(from: fetched)
+                }
+                if let net = try? await client.networkStatus() {
+                    networkStatus = net
+                    if !isTogglingLAN {
+                        allowLAN = net.lanEnabled
+                    }
+                }
+            }
+
+            if showingRefreshError {
+                notice = nil
+                showingRefreshError = false
+            }
+        } catch {
+            showNotice(.error, error.localizedDescription)
+            showingRefreshError = true
+        }
+    }
+
+    func resetSettingsDrafts(from fetched: FlashSettings? = nil) {
+        let src = fetched ?? settings
+        modelDirectory = src?.modelsDir ?? ""
+        contextLimit = src?.defaultMaxContext.map { "\($0)" } ?? ""
+        concurrentRequests = src?.defaultMaxConcurrentRequests.map { "\($0)" } ?? "4"
+    }
+
+    func setLanEnabled(_ enabled: Bool) async {
+        guard !isTogglingLAN else { return }
+        isTogglingLAN = true
+        defer { isTogglingLAN = false }
+        allowLAN = enabled
+        do {
+            let status = try await client.setLanEnabled(enabled)
+            networkStatus = status
+            allowLAN = status.lanEnabled
+            UserDefaults.standard.set(status.lanEnabled, forKey: "AetherFlashAllowLAN")
+            if let url = status.lanURL {
+                showNotice(.success, "LAN listener active at \(url) (local agents stay on loopback).", autoDismiss: true)
+            } else {
+                showNotice(.info, "LAN listener stopped. Aether Flash is loopback-only.", autoDismiss: true)
+            }
+        } catch {
+            allowLAN = networkStatus?.lanEnabled ?? !enabled
+            showNotice(.error, "Could not update LAN listener: \(error.localizedDescription)")
+        }
+    }
+
+    func downloadModel(_ item: CatalogModel) async {
+        guard pendingDownloads.insert(item.alias).inserted else { return }
+        defer { pendingDownloads.remove(item.alias) }
+        do {
+            downloads[item.alias] = try await client.downloadModel(item.alias)
+        } catch {
+            showNotice(.error, error.localizedDescription)
+        }
+    }
+
+    func cancelDownload(_ item: CatalogModel) async {
+        do {
+            try await client.cancelModelDownload(item.alias)
+        } catch {
+            showNotice(.error, error.localizedDescription)
+        }
+    }
+
+    func startModel(_ model: CatalogModel) async {
+        guard !modelActionInProgress else { return }
+        modelActionInProgress = true
+        defer { modelActionInProgress = false }
+        do {
+            try await client.startModel(model.engineId, allowUnvalidatedCandidate: model.validated != true)
+            showNotice(.info, "Starting \(Self.displayName(for: model))…", autoDismiss: true)
+            await refresh(forceAll: true)
+        } catch {
+            showNotice(.error, error.localizedDescription)
+        }
+    }
+
+    func stopModel() async {
+        guard !modelActionInProgress else { return }
+        modelActionInProgress = true
+        defer { modelActionInProgress = false }
+        do {
+            try await client.stopModel()
+            showNotice(.info, "Stopping active model…", autoDismiss: true)
+            await refresh(forceAll: true)
+        } catch {
+            showNotice(.error, error.localizedDescription)
+        }
+    }
+
+    func switchModel(_ model: CatalogModel) async {
+        guard !modelActionInProgress else { return }
+        modelActionInProgress = true
+        defer { modelActionInProgress = false }
+        do {
+            try await client.stopModel()
+            try await client.startModel(model.engineId, allowUnvalidatedCandidate: model.validated != true)
+            showNotice(.info, "Starting \(Self.displayName(for: model))…", autoDismiss: true)
+            await refresh(forceAll: true)
+        } catch {
+            await refresh(forceAll: true)
+            showNotice(.error, "Could not switch models: \(error.localizedDescription)")
+        }
+    }
+
+    var preferredStartModel: CatalogModel? {
+        if let activeId = engine?.model,
+           let match = catalog.first(where: { $0.engineId == activeId && $0.installed == true }) {
+            return match
+        }
+        if let autoAlias = autoStartModelAlias,
+           let match = catalog.first(where: { $0.alias == autoAlias && $0.installed == true }) {
+            return match
+        }
+        if let primary = recommendation?.primary, primary.installed == true {
+            return primary
+        }
+        return catalog.first(where: { $0.eligibleOnHost && $0.installed == true })
+    }
+
+    func startPreferredModel() async {
+        guard let target = preferredStartModel else { return }
+        await startModel(target)
+    }
+
+    func restartActiveModel() async {
+        guard let target = preferredStartModel else { return }
+        await switchModel(target)
+    }
+
+    func shortModelName(forEngineId engineId: String?) -> String? {
+        guard let raw = engineId?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
+            return nil
+        }
+        if let match = catalog.first(where: { $0.engineId == raw }) {
+            return match.family
+        }
+        let withoutRepo = raw.split(separator: "/").last.map(String.init) ?? raw
+        let withoutQuant = withoutRepo.split(separator: ":").first.map(String.init) ?? withoutRepo
+        var clean = withoutQuant
+        for suffix in ["-Ora-GGUF", "-GGUF", "-gguf", "-MLX", "-mlx"] {
+            if clean.hasSuffix(suffix) {
+                clean = String(clean.dropLast(suffix.count))
+            }
+        }
+        return clean.isEmpty ? raw : clean
+    }
+
+    var activeShortModelName: String? {
+        shortModelName(forEngineId: engine?.model)
+    }
+
+    func saveSettings() async {
+        guard let concurrency = UInt32(concurrentRequests), (1...64).contains(concurrency) else {
+            showNotice(.error, "Enter a number of concurrent requests from 1 to 64.")
+            return
+        }
+        guard contextLimit.isEmpty || (UInt32(contextLimit).map { $0 >= 1024 } ?? false) else {
+            showNotice(.error, "Enter a context size of at least 1,024 tokens, or leave blank for Automatic.")
+            return
+        }
+        var update = FlashSettingsUpdate(
+            modelsDir: modelDirectory,
+            defaultMaxConcurrentRequests: concurrency
+        )
+        if !contextLimit.isEmpty { update.defaultMaxContext = UInt32(contextLimit) }
+        else { update.resetDefaultMaxContext = true }
+        do {
+            try await client.updateSettings(update)
+            let fresh = try await client.settings()
+            settings = fresh
+            resetSettingsDrafts(from: fresh)
+            showNotice(.success, "Settings saved. Restart the active model for new limits (or restart Flash for model-folder changes).", autoDismiss: true)
+        } catch {
+            showNotice(.error, error.localizedDescription)
+        }
+    }
+
+    private func prepareAgentLaunch(_ agent: String) async throws -> (env: [String: String], shellCommand: String) {
+        guard ["codex", "claude", "opencode", "hermes", "pi"].contains(agent),
+              let cli = Bundle.main.url(forAuxiliaryExecutable: "aether-flash"),
+              FileManager.default.isExecutableFile(atPath: cli.path) else {
+            throw NSError(domain: "AetherFlash", code: 1, userInfo: [NSLocalizedDescriptionKey: "Unable to locate the bundled Flash launcher."])
+        }
+        guard let localAddress = router.localBindAddress else {
+            throw NSError(domain: "AetherFlash", code: 3, userInfo: [NSLocalizedDescriptionKey: "Agent launch requires a loopback or wildcard bind address. Update Network access in Settings and restart Flash."])
+        }
+        _ = try await client.health()
+        let keyFile = router.supportDir.appendingPathComponent("agent-\(agent).key")
+        let existing = try? String(contentsOf: keyFile, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
+        let valid: Bool
+        if let existing, existing.hasPrefix("sk-flash-") {
+            valid = try await client.validateKey(existing)
+        } else { valid = false }
+        if !valid {
+            let keyLabel = agent == "pi" ? "aether-pi" : "flash-\(agent)"
+            let fresh = try await client.createKey(name: keyLabel, scope: "inference")
+            if FileManager.default.fileExists(atPath: keyFile.path) { try FileManager.default.removeItem(at: keyFile) }
+            guard FileManager.default.createFile(atPath: keyFile.path, contents: Data(fresh.utf8), attributes: [.posixPermissions: 0o600]) else {
+                throw NSError(domain: "AetherFlash", code: 2, userInfo: [NSLocalizedDescriptionKey: "Could not save the agent key. Check Flash data folder permissions."])
+            }
+        }
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: keyFile.path)
+        func quote(_ value: String) -> String { "'" + value.replacingOccurrences(of: "'", with: "'\\''") + "'" }
+        let env: [String: String] = [
+            "AETHER_FLASH_BIND": localAddress,
+            "AETHER_FLASH_DATA_DIR": router.supportDir.path,
+            "AETHER_FLASH_API_KEY_FILE": keyFile.path,
+        ]
+        let cliSubcommand = agent == "pi" ? "aether-pi" : agent
+        let command = "AETHER_FLASH_BIND=\(quote(localAddress)) AETHER_FLASH_DATA_DIR=\(quote(router.supportDir.path)) AETHER_FLASH_API_KEY_FILE=\(quote(keyFile.path)) \(quote(cli.path)) \(cliSubcommand)"
+        return (env, command)
+    }
+
+    static func agentDisplayName(_ agent: String) -> String {
+        switch agent {
+        case "pi", "aether-pi": "Aether Pi"
+        case "opencode": "OpenCode"
+        default: agent.capitalized
+        }
+    }
+
+    var preferredModelToStart: CatalogModel? {
+        let installed = catalog.filter { $0.installed == true }
+        if let autoAlias = autoStartModelAlias,
+           let match = installed.first(where: { $0.alias == autoAlias }) {
+            return match
+        }
+        if let recAlias = recommendation?.primary?.alias,
+           let match = installed.first(where: { $0.alias == recAlias }) {
+            return match
+        }
+        return installed.first
+    }
+
+    var preferredModelToDownload: CatalogModel? {
+        if let recAlias = recommendation?.primary?.alias,
+           let match = catalog.first(where: { $0.alias == recAlias }) {
+            return match
+        }
+        return catalog.first
+    }
+
+    func copyAgentCommand(_ agent: String) async {
+        guard !isPreparingCommand else { return }
+        isPreparingCommand = true
+        defer { isPreparingCommand = false }
+        let display = Self.agentDisplayName(agent)
+        let cliSubcommand = agent == "pi" ? "aether-pi" : agent
+        let command: String
+        if ShellIntegration.isInstalledAnywhere {
+            command = "aether-flash \(cliSubcommand)"
+        } else if let cli = Bundle.main.url(forAuxiliaryExecutable: "aether-flash"),
+                  FileManager.default.isExecutableFile(atPath: cli.path) {
+            let quoted = "'" + cli.path.replacingOccurrences(of: "'", with: "'\\''") + "'"
+            command = "\(quoted) \(cliSubcommand)"
+        } else {
+            command = "aether-flash \(cliSubcommand)"
+        }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(command, forType: .string)
+        copiedAgent = agent
+        showNotice(.success, "Copied `\(command)` for \(display). Paste it in your terminal.", autoDismiss: true)
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(1.8))
+            if self?.copiedAgent == agent { self?.copiedAgent = nil }
+        }
+    }
+
+    func startModelAndLaunch(model: CatalogModel, agent: String) async {
+        guard !isStartingForLaunch else { return }
+        isStartingForLaunch = true
+        defer { isStartingForLaunch = false }
+        await startModel(model)
+        // Wait for Splash engine to reach ready, polling status every 1s.
+        for _ in 0..<180 {
+            if pendingLaunchAgent == nil { return }
+            if let status = try? await client.engineStatus() {
+                engine = status
+                if status.phase == "ready" {
+                    pendingLaunchAgent = nil
+                    await launchAgentInTerminal(agent)
+                    return
+                }
+                if status.phase == "failed" || status.phase == "stopped" {
+                    showNotice(.error, status.error ?? "Model failed to start.")
+                    return
+                }
+            }
+            try? await Task.sleep(for: .seconds(1))
+        }
+        showNotice(.error, "Timed out waiting for \(Self.displayName(for: model)) to start.")
+    }
+
+    func launchAgentInTerminal(_ agent: String) async {
+        guard !isPreparingCommand else { return }
+        let display = Self.agentDisplayName(agent)
+        if engine?.phase != "ready" {
+            pendingLaunchAgent = agent
+            return
+        }
+        isPreparingCommand = true
+        defer { isPreparingCommand = false }
+        do {
+            let prepared = try await prepareAgentLaunch(agent)
+            if terminal.sessions.isEmpty {
+                terminal.openShell()
+            }
+            let cliSubcommand = agent == "pi" ? "aether-pi" : agent
+            terminal.openSession(
+                title: display,
+                subtitle: "aether-flash \(cliSubcommand)",
+                command: prepared.shellCommand,
+                extraEnv: prepared.env
+            )
+            page = .agents
+            agentsTab = .terminal
+        } catch {
+            showNotice(.error, "Could not launch \(display): \(error.localizedDescription)")
+        }
+    }
+
+    func copyAdminKey() {
+        guard let key = client.apiKey, !key.isEmpty else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(key, forType: .string)
+        showNotice(.info, "Copied admin API key to clipboard.", autoDismiss: true)
+    }
+
+    static func probeInstalledAgents() -> [String: Bool] {
+        let searchPaths = (ProcessInfo.processInfo.environment["PATH"] ?? "")
+            .split(separator: ":").map(String.init)
+            + ["/opt/homebrew/bin", "/usr/local/bin", "\(NSHomeDirectory())/.local/bin"]
+        var result: [String: Bool] = ["pi": true] // Pi is bundled
+        for agent in ["codex", "claude", "opencode", "hermes"] {
+            let found = searchPaths.contains { dir in
+                FileManager.default.isExecutableFile(atPath: "\(dir)/\(agent)")
+            }
+            result[agent] = found
+        }
+        return result
+    }
+
+    static func quantLabel(for model: CatalogModel) -> String {
+        if let afterColon = model.engineId.split(separator: ":").dropFirst().last {
+            if model.engineId.lowercased().contains("ora-gguf") {
+                return "Ora-\(afterColon)"
+            }
+            return String(afterColon)
+        }
+        if model.format.lowercased() == "mlx" {
+            if model.engineId.lowercased().contains("4bit") { return "MLX 4-bit" }
+            if model.engineId.lowercased().contains("8bit") { return "MLX 8-bit" }
+            return "MLX"
+        }
+        return model.format.uppercased()
+    }
+
+    static func displayName(for model: CatalogModel) -> String {
+        "\(model.family) (\(quantLabel(for: model)))"
+    }
+
+    static func plainDescription(for model: CatalogModel) -> String {
+        if let short = model.shortDescription, !short.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return short
+        }
+        switch model.family {
+        case "Qwen4-35B-A3B":
+            return "Fast MoE coder & generalist with vision and long context (DFlash2)."
+        case "Muse-Glimmer-1.5-30B":
+            return "Strong reasoning & coding model with 1M context support (DFlash2)."
+        case "Inkling-2-Mini":
+            return "Compact low-memory MoE with image input for smaller Macs (DFlash2)."
+        case "Qwen3.6-35B-A3B":
+            return "High-throughput MoE tuned for fast decode on 16–24 GB Macs (DFlash2)."
+        case "Ternary-Bonsai-2.5-27B", "Ternary Bonsai 2.5":
+            return "Ultra-compact ternary 27B model for tight memory budgets (DFlash2)."
+        default:
+            return "Local DFlash2 model."
+        }
+    }
+}
+
+@MainActor
+final class FlashWindow: NSObject, NSWindowDelegate {
+    private let store: FlashAppStore
+    private var window: NSWindow?
+
+    init(store: FlashAppStore) {
+        self.store = store
+        super.init()
+    }
+
+    func show() { show(page: nil) }
+    func showModels() { show(page: .models) }
+    func showAgents(terminal: Bool = false) {
+        if terminal { store.agentsTab = .terminal }
+        show(page: .agents)
+    }
+
+    private func show(page: FlashPage?) {
+        if let page { store.page = page }
+        if let window {
+            store.isWindowVisible = true
+            window.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+            Task { await store.refresh(forceAll: true) }
+            return
+        }
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 860, height: 700),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+            backing: .buffered, defer: false
+        )
+        window.title = "Aether Flash"
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
+        window.minSize = NSSize(width: 760, height: 580)
+        window.isReleasedWhenClosed = false
+        window.setFrameAutosaveName("AetherFlashConsoleV2")
+        window.delegate = self
+        window.center()
+        window.contentView = NSHostingView(rootView: FlashConsoleView(store: store, terminal: store.terminal))
+        self.window = window
+        store.isWindowVisible = true
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        Task { await store.refresh(forceAll: true) }
+    }
+
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        store.isWindowVisible = false
+        sender.orderOut(nil)
+        return false
+    }
+}
+
+private struct FlashConsoleView: View {
+    @ObservedObject var store: FlashAppStore
+    @ObservedObject var terminal: TerminalWorkspace
+    @State private var showAllModels = false
+    @State private var showAllClients = false
+    @State private var expandedTraceID: String?
+    @State private var expandedModelID: String?
+    @State private var selectedVariantByFamily: [String: String] = [:]
+    @State private var pendingSwitchModel: CatalogModel?
+    @State private var confirmingStopModel = false
+    @State private var confirmingClearTraces = false
+
+    var body: some View {
+        VStack(spacing: 0) {
+            unifiedHeader
+            if store.page == .agents && store.agentsTab == .terminal {
+                terminalPage
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 14) {
+                        pageTitleRow
+                        if let notice = store.notice {
+                            noticeBanner(notice)
+                        }
+                        pageContent
+                    }
+                    .padding(.horizontal, 18)
+                    .padding(.top, 14)
+                    .padding(.bottom, store.page == .settings && store.hasUnsavedSettings ? 72 : 20)
+                    .frame(maxWidth: 920, alignment: .leading)
+                    .frame(maxWidth: .infinity, alignment: .center)
+                }
+            }
+            if store.page == .settings && store.hasUnsavedSettings {
+                settingsSaveBar
+            }
+        }
+        .ignoresSafeArea(.container, edges: .top)
+        .background(Color(nsColor: .windowBackgroundColor))
+        .frame(minWidth: 760, minHeight: 580)
+        .onChange(of: store.page) { _, newPage in
+            if newPage == .agents && store.agentsTab == .terminal && terminal.sessions.isEmpty {
+                terminal.openShell()
+            }
+            Task { await store.refresh(forceAll: false) }
+        }
+        .onChange(of: store.agentsTab) { _, newTab in
+            if store.page == .agents && newTab == .terminal && terminal.sessions.isEmpty {
+                terminal.openShell()
+            }
+        }
+        .confirmationDialog(
+            "Switch active model?",
+            isPresented: Binding(
+                get: { pendingSwitchModel != nil },
+                set: { if !$0 { pendingSwitchModel = nil } }
+            ),
+            presenting: pendingSwitchModel
+        ) { target in
+            Button("Stop Current & Start \(target.family)", role: .destructive) {
+                pendingSwitchModel = nil
+                Task { await store.switchModel(target) }
+            }
+            Button("Cancel", role: .cancel) { pendingSwitchModel = nil }
+        } message: { target in
+            Text("Starting \(target.family) will stop \(store.activeShortModelName ?? "the active model"). If requests are active, Flash will ask you to retry.")
+        }
+        .confirmationDialog("Stop active model?", isPresented: $confirmingStopModel) {
+            Button("Stop Model", role: .destructive) { Task { await store.stopModel() } }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Flash can stop the model when it has no active requests.")
+        }
+        .sheet(isPresented: Binding(
+            get: { store.pendingLaunchAgent != nil },
+            set: { if !$0 && !store.isStartingForLaunch { store.pendingLaunchAgent = nil } }
+        )) {
+            if let agent = store.pendingLaunchAgent {
+                startModelToLaunchSheet(agent: agent)
+            }
+        }
+        .confirmationDialog(
+            "Clear raw request traces?",
+            isPresented: $confirmingClearTraces
+        ) {
+            Button("Clear Traces", role: .destructive) {
+                Task {
+                    do {
+                        try await store.client.deleteTraces(includeRollups: false)
+                        store.traceOffset = 0
+                        store.showNotice(.success, "Raw traces cleared. Hourly statistics were preserved.", autoDismiss: true)
+                        await store.refresh(forceAll: true)
+                    } catch {
+                        store.showNotice(.error, error.localizedDescription)
+                    }
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Raw request records will be deleted. Hourly usage statistics will remain intact.")
+        }
+    }
+
+    // MARK: - Single-row native titlebar header (traffic lights inline, zero dead strip)
+    private var unifiedHeader: some View {
+        HStack(spacing: 10) {
+            // Clearance for macOS traffic-light buttons on the same row
+            Spacer().frame(width: 72)
+
+            HStack(spacing: 6) {
+                Image(nsImage: NSApp.applicationIconImage)
+                    .resizable().frame(width: 18, height: 18)
+                    .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                Text("Aether Flash")
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .lineLimit(1)
+                if let version = store.displayVersion {
+                    Text("v\(version)")
+                        .font(.system(size: 10, weight: .medium, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1.5)
+                        .background(Capsule().fill(Color.primary.opacity(0.07)))
+                        .help("Aether Flash \(version)")
+                }
+            }
+
+            Spacer(minLength: 6)
+
+            // Compact cohesive segmented navigation tray
+            HStack(spacing: 1) {
+                ForEach(FlashPage.allCases) { page in
+                    let active = store.page == page
+                    Button { store.page = page } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: page.symbol)
+                                .font(.system(size: 11, weight: .medium))
+                            Text(page.rawValue)
+                                .font(.system(size: 11.5, weight: active ? .semibold : .regular))
+                                .lineLimit(1)
+                            if page == .agents && terminal.hasRunningSessions {
+                                Circle()
+                                    .fill(Color(nsColor: .systemGreen))
+                                    .frame(width: 5, height: 5)
+                            }
+                        }
+                        .foregroundStyle(active ? Color.primary : Color.secondary)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 4.5)
+                        .background(
+                            active
+                                ? AnyShapeStyle(Color(nsColor: .controlAccentColor).opacity(0.18))
+                                : AnyShapeStyle(Color.clear),
+                            in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        )
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(2)
+            .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color(nsColor: .separatorColor).opacity(0.45), lineWidth: 1))
+
+            Spacer(minLength: 6)
+
+            HStack(spacing: 5) {
+                Circle().fill(statusColor).frame(width: 7, height: 7)
+                Text(statusLabel)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3.5)
+            .background(Color(nsColor: .controlBackgroundColor), in: Capsule())
+            .overlay(Capsule().strokeBorder(Color(nsColor: .separatorColor).opacity(0.5), lineWidth: 1))
+
+            Button { Task { await store.refresh(forceAll: true) } } label: {
+                Image(systemName: "arrow.clockwise")
+                    .font(.system(size: 11, weight: .medium))
+                    .frame(width: 22, height: 22)
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .disabled(store.isRefreshing)
+            .help("Refresh Flash status")
+        }
+        .padding(.trailing, 12)
+        .frame(height: 44)
+        .background(Color(nsColor: .windowBackgroundColor))
+        .overlay(alignment: .bottom) { hairline }
+    }
+
+    private var agentsInlineSwitcher: some View {
+        HStack(spacing: 2) {
+            ForEach(AgentsSubtab.allCases) { tab in
+                let active = store.agentsTab == tab
+                Button {
+                    store.agentsTab = tab
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: tab.symbol)
+                            .font(.system(size: 11, weight: .medium))
+                        Text(tab.rawValue)
+                            .font(.system(size: 11.5, weight: active ? .semibold : .regular))
+                        if tab == .terminal && terminal.hasRunningSessions {
+                            Circle()
+                                .fill(Color(nsColor: .systemGreen))
+                                .frame(width: 5, height: 5)
+                        }
+                    }
+                    .foregroundStyle(active ? Color.primary : Color.secondary)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 4)
+                    .background(
+                        active
+                            ? AnyShapeStyle(Color(nsColor: .controlAccentColor).opacity(0.18))
+                            : AnyShapeStyle(Color.clear),
+                        in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    )
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(2)
+        .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color(nsColor: .separatorColor).opacity(0.45), lineWidth: 1))
+    }
+
+    private var pageTitleRow: some View {
+        HStack(alignment: .center, spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(store.page.rawValue)
+                    .font(.system(size: 20, weight: .semibold))
+                    .tracking(-0.3)
+                Text(pageSubtitle)
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 8)
+            if store.page == .agents {
+                agentsInlineSwitcher
+            } else if store.page == .usage {
+                HStack(spacing: 6) {
+                    Picker("Range", selection: Binding(
+                        get: { store.range },
+                        set: { store.range = $0; store.traceOffset = 0; Task { await store.refresh(forceAll: true) } }
+                    )) {
+                        Text("24h").tag("24h"); Text("7d").tag("7d"); Text("30d").tag("30d"); Text("All").tag("all")
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .frame(width: 190)
+                    Button("Export") { Task { await exportTraces() } }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .help("Export traces as NDJSON")
+                    Button("Clear", role: .destructive) { confirmingClearTraces = true }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .help("Clear raw request traces")
+                }
+            } else if let active = store.activeShortModelName, store.engine?.phase == "ready" {
+                Label(active, systemImage: "bolt.fill")
+                    .font(.system(size: 11, weight: .medium, design: .monospaced))
+                    .lineLimit(1).truncationMode(.middle)
+                    .padding(.horizontal, 9).padding(.vertical, 4)
+                    .background(Color(nsColor: .systemGreen).opacity(0.12), in: Capsule())
+                    .foregroundStyle(Color(nsColor: .systemGreen))
+            }
+        }
+    }
+
+    private var pageSubtitle: String {
+        switch store.page {
+        case .overview: "Engine status, hardware readiness, and recent activity."
+        case .models: "Fast DFlash2 models matched to your Mac’s chip and memory."
+        case .agents: "Launch bundled Aether Pi, connect installed coding tools, or use the built-in terminal."
+        case .usage: "Local request traces and measured inference throughput."
+        case .settings: "Network access, visible model folder, and runtime limits."
+        }
+    }
+
+    @ViewBuilder private func noticeBanner(_ notice: BannerNotice) -> some View {
+        let icon: String = switch notice.kind {
+        case .info: "info.circle.fill"
+        case .success: "checkmark.circle.fill"
+        case .error: "exclamationmark.triangle.fill"
+        }
+        let tint: Color = switch notice.kind {
+        case .info: .secondary
+        case .success: Color(nsColor: .systemGreen)
+        case .error: Color(nsColor: .systemRed)
+        }
+        HStack(spacing: 10) {
+            Image(systemName: icon).foregroundStyle(tint)
+            Text(notice.text)
+                .font(.system(size: 12))
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+            Button { store.notice = nil } label: {
+                Image(systemName: "xmark").font(.system(size: 11, weight: .medium))
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(.secondary)
+            .accessibilityLabel("Dismiss message")
+        }
+        .padding(.vertical, 10)
+        .padding(.horizontal, 14)
+        .background(tint.opacity(0.08), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(tint.opacity(0.28), lineWidth: 1))
+    }
+
+    @ViewBuilder private var pageContent: some View {
+        switch store.page {
+        case .overview: overviewPage
+        case .models: modelsPage
+        case .agents: agentsPage
+        case .usage: usagePage
+        case .settings: settingsPage
+        }
+    }
+
+    // MARK: - Overview (Operational Cockpit)
+    private var overviewPage: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            // Primary Hero Panel: Active Model & Quick Actions
+            VStack(alignment: .leading, spacing: 12) {
+                sectionHeading("Inference Engine", trailing: store.engine?.phase.uppercased() ?? "CONNECTING")
+                HStack(alignment: .center, spacing: 14) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            .fill(statusColor.opacity(0.14))
+                            .frame(width: 40, height: 40)
+                        Image(systemName: store.engine?.phase == "ready" ? "bolt.fill" : "bolt")
+                            .font(.system(size: 18, weight: .semibold))
+                            .foregroundStyle(statusColor)
+                    }
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(store.activeShortModelName ?? "No model running")
+                            .font(.system(size: 15, weight: .semibold))
+                        Text("\(store.enginePackages?.bundledVersion.map { "Splash \($0)" } ?? "Splash") · \(store.health?.engineTrack ?? "detecting track")")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 8)
+                    HStack(spacing: 8) {
+                        if ["starting", "ready", "recovering"].contains(store.engine?.phase ?? "") {
+                            Button("Stop Model") { confirmingStopModel = true }
+                                .disabled(store.modelActionInProgress)
+                                .buttonStyle(.bordered)
+                        } else {
+                            Button("Choose Model") { store.page = .models }
+                                .buttonStyle(.borderedProminent)
+                                .tint(Color(nsColor: .systemOrange))
+                        }
+                        Button {
+                            Task { await store.launchAgentInTerminal("pi") }
+                        } label: {
+                            Label("Launch Aether Pi", systemImage: "terminal")
+                        }
+                        .buttonStyle(.bordered)
+                    }
+                }
+                if let safeCap = store.engine?.plannedMaxContext {
+                    Divider()
+                    HStack(spacing: 24) {
+                        inlineFact("Planned Context Cap", value: "\(number(Int(safeCap))) tokens")
+                        if let ctx = store.engine?.effectiveContextTokens {
+                            inlineFact("Engine Context", value: "\(number(Int(ctx))) tokens")
+                        }
+                        inlineFact("Network", value: store.health?.bindMode == "lan" ? "LAN (Authenticated)" : "Local Machine Only")
+                    }
+                }
+                ForEach(Array((store.engine?.warnings ?? []).enumerated()), id: \.offset) { _, warning in
+                    Label(warning, systemImage: "exclamationmark.triangle.fill")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Color(nsColor: .systemOrange))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if let error = store.engine?.error, !error.isEmpty {
+                    Label(error, systemImage: "exclamationmark.octagon.fill")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Color(nsColor: .systemRed))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .padding(14)
+            .flashSurface()
+
+            // Clickable 24h KPI strip -> jumps to Usage
+            HStack(spacing: 10) {
+                metricCard(
+                    label: "Requests (\(store.range))",
+                    value: number(store.summary?.requests),
+                    detail: store.summary.map { "\($0.errors) errors" } ?? nil
+                ) { store.page = .usage }
+                metricCard(
+                    label: "Avg Latency",
+                    value: latency(store.summary?.averageLatencyMs),
+                    detail: store.summary?.averageTtftMs.map { "TTFT \(latency($0))" }
+                ) { store.page = .usage }
+                metricCard(
+                    label: "Decode Speed",
+                    value: speed(store.summary?.decodeTokPerSec),
+                    detail: "Streaming only"
+                ) { store.page = .usage }
+            }
+
+            // Quiet Hardware & Environment strip (no tautologies)
+            VStack(alignment: .leading, spacing: 10) {
+                sectionHeading("This Mac", trailing: store.hardware?.supported == true ? "COMPATIBLE" : "")
+                HStack(alignment: .top, spacing: 20) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        factRow("Chip & Memory", value: store.hardware.map { "\($0.chipBrand) · \($0.totalMemoryGB) GB" } ?? "Detecting…")
+                        factRow("macOS", value: store.hardware?.macosVersion ?? "—")
+                        factRow("Splash Track", value: store.health?.engineTrack ?? "—")
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    VStack(alignment: .leading, spacing: 6) {
+                        factRow("Router Endpoint", value: store.client.baseURL.absoluteString)
+                        factRow("Model Folder", value: store.modelDirectory.isEmpty ? "—" : store.modelDirectory)
+                        factRow("Audit Queue", value: store.health.map { "\($0.auditDropped) dropped · \($0.auditLost) unsaved" } ?? "—")
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+            .padding(14)
+            .flashSurface(subtle: true)
+        }
+    }
+
+    // MARK: - Models (Grouped by Family, Plain-English, Optional Quant Selector)
+    private var modelsPage: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            if store.catalog.isEmpty {
+                emptyPanel("Checking compatible models for this Mac…")
+            } else {
+                let eligible = store.catalog.filter {
+                    $0.eligibleOnHost || ($0.ineligibleReason?.contains("unvalidated candidate") == true)
+                }
+                if eligible.isEmpty {
+                    emptyPanel("No DFlash2 model currently fits this Mac’s Splash track and memory tier (\(store.hardware.map { "\($0.totalMemoryGB) GB" } ?? "unknown RAM")).")
+                } else {
+                    let grouped = groupModelsByFamily(eligible)
+                    let recommendedAlias = store.recommendation?.primary?.alias
+                        ?? eligible.first(where: { $0.validated == true })?.alias
+                        ?? eligible.first?.alias
+                    VStack(alignment: .leading, spacing: 10) {
+                        ForEach(grouped, id: \.family) { group in
+                            let selected = selectedVariant(for: group.family, variants: group.variants)
+                            modelCard(
+                                selected,
+                                variants: group.variants,
+                                isRecommended: selected.alias == recommendedAlias
+                            )
+                        }
+                    }
+                }
+            }
+            Text("Models are stored in your visible Model Folder (configured in Settings) and never in hidden caches. Every listed model pairs with a DFlash2 draft.")
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func groupModelsByFamily(_ models: [CatalogModel]) -> [(family: String, variants: [CatalogModel])] {
+        var order: [String] = []
+        var map: [String: [CatalogModel]] = [:]
+        for item in models {
+            if map[item.family] == nil { order.append(item.family) }
+            map[item.family, default: []].append(item)
+        }
+        return order.map { ($0, map[$0] ?? []) }
+    }
+
+    private func selectedVariant(for family: String, variants: [CatalogModel]) -> CatalogModel {
+        if let chosenAlias = selectedVariantByFamily[family],
+           let match = variants.first(where: { $0.alias == chosenAlias }) {
+            return match
+        }
+        if let runningModel = store.engine?.model,
+           ["starting", "ready", "recovering"].contains(store.engine?.phase ?? ""),
+           let running = variants.first(where: { $0.engineId == runningModel }) {
+            return running
+        }
+        // Always default to the #1 recommended Ora quant when no other quant is actively running.
+        if let recAlias = store.recommendation?.primary?.alias,
+           let recommended = variants.first(where: { $0.alias == recAlias }) {
+            return recommended
+        }
+        if let installed = variants.first(where: { $0.installed == true }) {
+            return installed
+        }
+        if let validated = variants.first(where: { $0.validated == true }) {
+            return validated
+        }
+        return variants[0]
+    }
+
+    private func modelCard(_ item: CatalogModel, variants: [CatalogModel], isRecommended: Bool) -> some View {
+        let isRunning = store.engine?.model == item.engineId && store.engine?.phase == "ready"
+        let isActiveOrStarting = store.engine?.model == item.engineId
+            && ["starting", "ready", "recovering"].contains(store.engine?.phase ?? "")
+        let isExpanded = expandedModelID == item.family
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .center, spacing: 14) {
+                Image(systemName: item.installed == true ? "checkmark.circle.fill" : "arrow.down.circle")
+                    .font(.system(size: 20))
+                    .foregroundStyle(item.installed == true ? Color(nsColor: .systemGreen) : Color.secondary)
+
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 6) {
+                        Text(item.family)
+                            .font(.system(size: 13.5, weight: .semibold))
+                        pill(FlashAppStore.quantLabel(for: item), tint: Color(nsColor: .controlAccentColor))
+                        if isRecommended {
+                            pill("Recommended", tint: Color(nsColor: .systemOrange))
+                        }
+                        if item.supportsVision == true {
+                            pill("Vision", tint: .secondary)
+                        }
+                        if store.autoStartModelAlias == item.alias {
+                            pill("Auto-start", tint: Color(nsColor: .systemGreen))
+                        }
+                    }
+                    Text(FlashAppStore.plainDescription(for: item))
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                    HStack(spacing: 12) {
+                        if let minRam = item.minimumMemoryForHostGB { Text("Min \(minRam) GB RAM") }
+                        if item.alias == "flash__qwen4-35b-a3b-q2kxl" {
+                            Text("~26 GiB model files")
+                        } else if let w = item.estimatedWeightsGB {
+                            Text("~\(w) GiB estimated weights")
+                        }
+                        if let ctx = item.defaultSafeContext { Text("Safe context \(number(ctx))") }
+                        if variants.count > 1 { Text("\(variants.count) quants available") }
+                    }
+                    .font(.system(size: 11))
+                    .foregroundStyle(.tertiary)
+                }
+
+                Spacer(minLength: 8)
+
+                HStack(spacing: 8) {
+                    Button {
+                        expandedModelID = isExpanded ? nil : item.family
+                    } label: {
+                        Label(isExpanded ? "Hide Details" : "Details", systemImage: isExpanded ? "chevron.up" : "chevron.down")
+                            .font(.system(size: 12))
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .help(variants.count > 1 ? "Select quantization and view technical details" : "Show technical model and draft identifiers")
+
+                    if item.installed == true {
+                        let startTitle = isRunning ? "Running" : (isActiveOrStarting ? "Starting…" : "Run Model")
+                        VStack(alignment: .trailing, spacing: 5) {
+                            Button(startTitle) {
+                                if let active = store.engine?.model, active != item.engineId,
+                                   ["starting", "ready", "recovering"].contains(store.engine?.phase ?? "") {
+                                    pendingSwitchModel = item
+                                } else {
+                                    Task { await store.startModel(item) }
+                                }
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .tint(Color(nsColor: .systemOrange))
+                            .disabled(isActiveOrStarting || store.modelActionInProgress)
+
+                            if isActiveOrStarting {
+                                HStack(spacing: 4) {
+                                    Image(systemName: "info.circle")
+                                        .font(.system(size: 10))
+                                        .foregroundStyle(.tertiary)
+                                    Toggle("", isOn: Binding(
+                                        get: { store.autoStartModelAlias == item.alias },
+                                        set: { store.setAutoStartModel(item, enabled: $0) }
+                                    ))
+                                    .labelsHidden()
+                                    .toggleStyle(.switch)
+                                    .controlSize(.mini)
+                                }
+                                .help("Auto-start: run this model automatically when Aether Flash opens. Only one model can auto-start.")
+                            }
+                        }
+                    } else if item.installed != true && store.hasModelFeed {
+                        if let job = store.downloads[item.alias], job.isActive {
+                            Button("Cancel") { Task { await store.cancelDownload(item) } }
+                                .disabled(!job.isCancellable)
+                        } else {
+                            let retry = ["failed", "cancelled"].contains(store.downloads[item.alias]?.phase ?? "")
+                            Button(retry ? "Retry Download" : "Download") {
+                                Task { await store.downloadModel(item) }
+                            }.disabled(store.pendingDownloads.contains(item.alias))
+                        }
+                    } else {
+                        Text(item.installed != true ? "Model feed unavailable" : "Awaiting validation")
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+
+            if let job = store.downloads[item.alias] {
+                if job.isActive {
+                    if job.totalBytes > 0 {
+                        ProgressView(value: Double(min(job.receivedBytes, job.totalBytes)), total: Double(job.totalBytes))
+                        Text(job.phase == "installing" ? "Installing model…" : job.phase == "verifying" ? "Verifying files…" : "Downloading model and draft…")
+                            .font(.caption).foregroundStyle(.secondary)
+                    } else {
+                        ProgressView("Checking model files…")
+                    }
+                } else if job.phase == "failed", let error = job.error {
+                    Text(error).font(.caption).foregroundStyle(.secondary)
+                }
+            }
+
+            if isExpanded {
+                Divider()
+                VStack(alignment: .leading, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(FlashAppStore.plainDescription(for: item))
+                            .font(.system(size: 12))
+                            .foregroundStyle(.primary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        if let perks = item.perks, !perks.isEmpty {
+                            HStack(spacing: 6) {
+                                ForEach(perks, id: \.self) { perk in
+                                    HStack(spacing: 4) {
+                                        Image(systemName: "sparkle")
+                                            .font(.system(size: 9))
+                                            .foregroundStyle(Color(nsColor: .systemOrange))
+                                        Text(perk)
+                                            .font(.system(size: 11, weight: .medium))
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 3)
+                                    .background(
+                                        Color(nsColor: .controlBackgroundColor),
+                                        in: Capsule()
+                                    )
+                                    .overlay(
+                                        Capsule()
+                                            .strokeBorder(Color(nsColor: .separatorColor).opacity(0.45), lineWidth: 1)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Quantization")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                        HStack(spacing: 8) {
+                            ForEach(variants) { variant in
+                                let isSelected = variant.alias == item.alias
+                                Button {
+                                    selectedVariantByFamily[item.family] = variant.alias
+                                } label: {
+                                    HStack(spacing: 6) {
+                                        if variant.installed == true {
+                                            Image(systemName: "checkmark.circle.fill")
+                                                .font(.system(size: 11))
+                                                .foregroundStyle(Color(nsColor: .systemGreen))
+                                        }
+                                        VStack(alignment: .leading, spacing: 1) {
+                                            Text(FlashAppStore.quantLabel(for: variant))
+                                                .font(.system(size: 12, weight: isSelected ? .semibold : .medium))
+                                            Text("~\(variant.estimatedWeightsGB ?? 0) GB · Min \(variant.minimumMemoryForHostGB ?? 0) GB")
+                                                .font(.system(size: 10))
+                                                .foregroundStyle(.secondary)
+                                        }
+                                    }
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 6)
+                                    .background(
+                                        isSelected
+                                            ? Color(nsColor: .controlAccentColor).opacity(0.14)
+                                            : Color(nsColor: .controlBackgroundColor),
+                                        in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                    )
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                            .strokeBorder(
+                                                isSelected
+                                                    ? Color(nsColor: .controlAccentColor).opacity(0.6)
+                                                    : Color(nsColor: .separatorColor).opacity(0.5),
+                                                lineWidth: 1
+                                            )
+                                    )
+                                }
+                                .buttonStyle(.plain)
+                                .disabled(variants.count == 1)
+                            }
+                        }
+                    }
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        detailRow("Engine ID", value: item.engineId)
+                        detailRow("Flash Alias", value: item.alias)
+                        if let draft = item.draftRepo { detailRow("DFlash2 Draft", value: draft) }
+                        detailRow("Format", value: item.format.uppercased())
+                        if let cardURLString = item.modelCardURL,
+                           let cardURL = URL(string: cardURLString) {
+                            HStack(spacing: 8) {
+                                Text("Model Card")
+                                    .font(.system(size: 11, weight: .medium))
+                                    .foregroundStyle(.secondary)
+                                    .frame(width: 110, alignment: .leading)
+                                Button {
+                                    NSWorkspace.shared.open(cardURL)
+                                } label: {
+                                    Label("Hugging Face Model Card", systemImage: "arrow.up.right.square")
+                                        .font(.system(size: 11, weight: .medium))
+                                }
+                                .buttonStyle(.link)
+                                .help(cardURLString)
+                            }
+                        }
+                    }
+                    .textSelection(.enabled)
+                }
+            }
+        }
+        .padding(13)
+        .flashSurface()
+    }
+
+    // MARK: - Usage (Column Headers, Readable Numbers, Filter Reset)
+    private var usagePage: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if let health = store.health, health.auditDropped > 0 || health.auditLost > 0 {
+                noticeBanner(BannerNotice(
+                    kind: .error,
+                    text: "Some usage records are missing since router start: \(health.auditDropped) dropped, \(health.auditLost) unsaved."
+                ))
+            }
+            if store.usageTruncated {
+                noticeBanner(BannerNotice(
+                    kind: .info,
+                    text: "Some breakdown or activity results exceed the display cap. Narrow the time range for full detail."
+                ))
+            }
+
+            HStack(spacing: 10) {
+                metricCard(label: "Requests", value: number(store.summary?.requests), detail: store.summary.map { "\($0.errors) errors" })
+                metricCard(
+                    label: "Prompt / Completion",
+                    value: store.summary.map { $0.requests > 0 && $0.knownUsageRequests == 0 ? "— / —" : "\(number($0.promptTokens)) / \(number($0.completionTokens))" } ?? "— / —",
+                    detail: store.summary.map { "\($0.knownUsageRequests) of \($0.requests) known" }
+                )
+                metricCard(label: "Avg Latency / TTFT", value: "\(latency(store.summary?.averageLatencyMs)) / \(latency(store.summary?.averageTtftMs))")
+                metricCard(label: "Decode Speed", value: speed(store.summary?.decodeTokPerSec))
+            }
+
+            VStack(alignment: .leading, spacing: 10) {
+                sectionHeading("Hourly Activity", trailing: "LATEST 36 ACTIVE HOURS · UTC")
+                if store.series.isEmpty {
+                    emptyLine("Activity appears after coding agents send requests through Flash.")
+                } else {
+                    Chart(Array(store.series.suffix(36))) { row in
+                        BarMark(x: .value("Hour", row.key), y: .value("Requests", row.requests))
+                            .foregroundStyle(Color(nsColor: .systemOrange))
+                            .cornerRadius(3)
+                    }
+                    .chartLegend(.hidden)
+                    .chartYAxis { AxisMarks(position: .leading, values: .automatic(desiredCount: 4)) }
+                    .chartXAxis {
+                        AxisMarks(values: .automatic(desiredCount: 6)) { value in
+                            AxisGridLine().foregroundStyle(Color(nsColor: .separatorColor).opacity(0.3))
+                            AxisValueLabel {
+                                if let hour = value.as(String.self) {
+                                    Text(String(hour.dropFirst(5).prefix(11)).replacingOccurrences(of: "T", with: " "))
+                                        .font(.system(size: 10.5, design: .monospaced))
+                                }
+                            }
+                        }
+                    }
+                    .frame(height: 124)
+                    .accessibilityLabel("Hourly Flash request activity")
+                    .accessibilityValue("\(store.series.suffix(36).reduce(0) { $0 + $1.requests }) requests in the latest displayed active hours")
+                }
+            }
+            .padding(13)
+            .flashSurface()
+
+            HStack(alignment: .top, spacing: 12) {
+                aggregateTable(title: "By Model", rows: store.byModel, showAll: $showAllModels, formatKey: { store.shortModelName(forEngineId: $0) ?? $0 })
+                aggregateTable(title: "By Client", rows: store.byClient, showAll: $showAllClients)
+            }
+
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 8) {
+                    sectionHeading("Recent Traces", trailing: "")
+                    Spacer()
+                    TextField("Search request, model, client…", text: $store.search)
+                        .textFieldStyle(.roundedBorder)
+                        .frame(width: 220)
+                        .onSubmit { store.traceOffset = 0; Task { await store.refresh(forceAll: true) } }
+                    Picker("Status", selection: Binding(
+                        get: { store.traceStatus },
+                        set: { store.traceStatus = $0; store.traceOffset = 0; Task { await store.refresh(forceAll: true) } }
+                    )) {
+                        Text("All statuses").tag(""); Text("Successful").tag("ok"); Text("Errors").tag("error")
+                    }
+                    .pickerStyle(.menu).labelsHidden().frame(width: 130)
+                    Button("Filter") { store.traceOffset = 0; Task { await store.refresh(forceAll: true) } }
+                        .buttonStyle(.bordered)
+                }
+
+                // Explicit column headers
+                HStack(spacing: 10) {
+                    Spacer().frame(width: 14)
+                    Text("Time (UTC)").frame(width: 145, alignment: .leading)
+                    Text("Client").frame(width: 100, alignment: .leading)
+                    Text("Model").frame(maxWidth: .infinity, alignment: .leading)
+                    Text("Protocol").frame(width: 80, alignment: .leading)
+                    Text("Status").frame(width: 60, alignment: .trailing)
+                    Text("Tokens").frame(width: 110, alignment: .trailing)
+                }
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(.secondary)
+                .padding(.top, 4)
+                hairline
+
+                if store.traces.isEmpty {
+                    HStack(spacing: 12) {
+                        Text("No traces match this range and filter.")
+                            .font(.system(size: 12)).foregroundStyle(.secondary)
+                        if !store.search.isEmpty || !store.traceStatus.isEmpty {
+                            Button("Clear Filters") {
+                                store.search = ""
+                                store.traceStatus = ""
+                                store.traceOffset = 0
+                                Task { await store.refresh(forceAll: true) }
+                            }
+                            .buttonStyle(.link)
+                            .font(.system(size: 12))
+                        }
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 56)
+                } else {
+                    ForEach(store.traces) { trace in
+                        traceRow(trace)
+                    }
+                }
+
+                HStack {
+                    Button("Newer") { store.traceOffset = max(0, store.traceOffset - 50); Task { await store.refresh(forceAll: true) } }
+                        .disabled(store.traceOffset == 0)
+                    Text(store.traces.isEmpty ? "No rows" : "Rows \(store.traceOffset + 1)–\(store.traceOffset + store.traces.count)")
+                        .font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary)
+                    Button("Older") { store.traceOffset += 50; Task { await store.refresh(forceAll: true) } }
+                        .disabled(store.traces.count < 50)
+                }
+                .padding(.top, 4)
+            }
+            .padding(16)
+            .flashSurface()
+        }
+    }
+
+    private func traceRow(_ trace: UsageTrace) -> some View {
+        let isError = trace.errorType != nil || (trace.statusCode ?? 200) >= 400
+        let expanded = expandedTraceID == trace.id
+        return VStack(alignment: .leading, spacing: 0) {
+            Button {
+                expandedTraceID = expanded ? nil : trace.id
+            } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: expanded ? "chevron.down" : "chevron.right")
+                        .font(.system(size: 10, weight: .semibold)).foregroundStyle(.tertiary)
+                        .frame(width: 14)
+                    Text(String(trace.startedAt.prefix(19).replacingOccurrences(of: "T", with: " ")))
+                        .font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary)
+                        .frame(width: 145, alignment: .leading)
+                    Text(trace.client ?? "—")
+                        .font(.system(size: 12)).lineLimit(1)
+                        .frame(width: 100, alignment: .leading)
+                    Text(store.shortModelName(forEngineId: trace.servedModel ?? trace.requestedModel) ?? "—")
+                        .font(.system(size: 11, design: .monospaced)).lineLimit(1).truncationMode(.middle)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Text(trace.protocolName.replacingOccurrences(of: "/v1/", with: ""))
+                        .font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary)
+                        .frame(width: 80, alignment: .leading)
+                    pill(trace.statusCode.map(String.init) ?? trace.errorType ?? "—", tint: isError ? Color(nsColor: .systemRed) : Color(nsColor: .systemGreen))
+                        .frame(width: 60, alignment: .trailing)
+                    Text("\(number(trace.promptTokens)) / \(number(trace.completionTokens))")
+                        .font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary)
+                        .frame(width: 110, alignment: .trailing)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            if expanded {
+                let engineName = [trace.engineFamily, trace.engineVersion].compactMap { $0 }.joined(separator: " · ")
+                VStack(alignment: .leading, spacing: 6) {
+                    detailRow("Request ID", value: trace.requestId)
+                    detailRow("Requested", value: store.shortModelName(forEngineId: trace.requestedModel) ?? "Unknown")
+                    detailRow("Served", value: store.shortModelName(forEngineId: trace.servedModel) ?? "Unknown")
+                    detailRow("Engine", value: engineName.isEmpty ? "Unknown" : engineName)
+                    detailRow("Timing", value: "Latency \(latency(trace.latencyMs.map(Double.init))) · TTFT \(latency(trace.ttftMs.map(Double.init)))")
+                    if let error = trace.errorType { detailRow("Error", value: error) }
+                }
+                .padding(.leading, 24).padding(.top, 10).padding(.bottom, 8)
+                .textSelection(.enabled)
+            }
+        }
+        .padding(.vertical, 7)
+        .overlay(alignment: .bottom) { hairline }
+    }
+
+    // MARK: - Agents (Actionable Pi Launch + Install Status + Working Copy Checkmarks)
+    private var agentsPage: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            // Bundled Aether Pi spotlight card
+            HStack(alignment: .center, spacing: 14) {
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 8) {
+                        Text("Aether Pi").font(.system(size: 14, weight: .semibold))
+                        pill("Bundled", tint: Color(nsColor: .systemGreen))
+                    }
+                    Text("Ready out of the box in an isolated Aether Flash home. Never touches your personal dotfiles or skills.")
+                        .font(.system(size: 12)).foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button {
+                    Task { await store.copyAgentCommand("pi") }
+                } label: {
+                    Label(store.copiedAgent == "pi" ? "Copied" : "Copy Command", systemImage: store.copiedAgent == "pi" ? "checkmark" : "doc.on.doc")
+                }
+                .buttonStyle(.bordered)
+                .disabled(store.isPreparingCommand)
+
+                Button {
+                    Task { await store.launchAgentInTerminal("pi") }
+                } label: {
+                    Label("Launch Aether Pi", systemImage: "terminal")
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(Color(nsColor: .systemOrange))
+                .disabled(store.isPreparingCommand)
+            }
+            .padding(14)
+            .flashSurface()
+
+            // External coding tools
+            VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: 3) {
+                    sectionHeading("External Coding Tools", trailing: "LOCAL ROUTER")
+                    Text("Run your installed coding tools against your active Aether Flash model. Launch one in the built-in terminal or copy the command to run in your own shell.")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.bottom, 2)
+
+                ForEach(["codex", "claude", "opencode", "hermes"], id: \.self) { agent in
+                    let installed = store.installedExternalAgents[agent] == true
+                    let isCopied = store.copiedAgent == agent
+                    let displayName = agent == "opencode" ? "OpenCode" : agent.capitalized
+                    HStack(spacing: 10) {
+                        Text(displayName)
+                            .font(.system(size: 13, weight: .medium))
+                            .frame(width: 82, alignment: .leading)
+                        pill(installed ? "Installed" : "Not installed", tint: installed ? Color(nsColor: .systemGreen) : .secondary)
+                        Text("aether-flash \(agent)")
+                            .font(.system(size: 11.5, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                        Spacer()
+                        Button {
+                            Task { await store.copyAgentCommand(agent) }
+                        } label: {
+                            Label(isCopied ? "Copied" : "Copy", systemImage: isCopied ? "checkmark" : "doc.on.doc")
+                                .font(.system(size: 11.5))
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .disabled(store.isPreparingCommand)
+                        .help("Copy shell command for \(displayName)")
+
+                        Button {
+                            Task { await store.launchAgentInTerminal(agent) }
+                        } label: {
+                            Label("Open Terminal", systemImage: "terminal")
+                                .font(.system(size: 11.5))
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .disabled(!installed || store.isPreparingCommand)
+                        .help(installed ? "Run \(displayName) inside Aether Flash’s built-in terminal" : "\(displayName) was not found in your PATH")
+                    }
+                    .padding(.vertical, 5)
+                    .overlay(alignment: .bottom) { hairline }
+                }
+            }
+            .padding(14)
+            .flashSurface()
+
+            Text("Hosted web search is disabled in Flash-launched Codex and Claude. Prompt and response bodies are not stored by default; Pi’s /share and shell tools can access the network outside inference traces.")
+                .font(.system(size: 11.5))
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    // MARK: - Embedded wterm Terminal
+    private var terminalPage: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                agentsInlineSwitcher
+                Divider().frame(height: 18)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(terminal.sessions) { session in
+                            terminalTabChip(session)
+                        }
+                    }
+                }
+                Spacer(minLength: 8)
+                Button {
+                    terminal.openShell()
+                } label: {
+                    Label("New Shell", systemImage: "plus")
+                        .font(.system(size: 12))
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+
+                if let active = terminal.activeSession {
+                    Button {
+                        active.clearScreen()
+                    } label: {
+                        Label("Clear", systemImage: "eraser")
+                            .font(.system(size: 12))
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+
+                    Button {
+                        active.restart()
+                    } label: {
+                        Label("Restart", systemImage: "arrow.counterclockwise")
+                            .font(.system(size: 12))
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
+            .background(Color(nsColor: .controlBackgroundColor))
+            .overlay(alignment: .bottom) { hairline }
+
+            if !terminal.sessions.isEmpty {
+                ZStack {
+                    ForEach(terminal.sessions) { session in
+                        let isActive = session.id == terminal.activeSession?.id
+                        WTermWebViewRepresentable(session: session)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .opacity(isActive ? 1 : 0)
+                            .allowsHitTesting(isActive)
+                            .zIndex(isActive ? 1 : 0)
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .onChange(of: terminal.activeSessionID) { _, _ in
+                    terminal.activeSession?.focus()
+                }
+                .onAppear {
+                    terminal.activeSession?.focus()
+                }
+            } else {
+                VStack(spacing: 14) {
+                    Image(systemName: "terminal")
+                        .font(.system(size: 28, weight: .light))
+                        .foregroundStyle(.secondary)
+                    Text("No active terminal sessions")
+                        .font(.system(size: 15, weight: .semibold))
+                    Text("Launch Aether Pi or any installed coding tool from Agents, or open a local shell here.")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                    HStack(spacing: 10) {
+                        Button {
+                            Task { await store.launchAgentInTerminal("pi") }
+                        } label: {
+                            Label("Launch Aether Pi", systemImage: "terminal")
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(Color(nsColor: .systemOrange))
+                        .disabled(store.isPreparingCommand)
+
+                        Button {
+                            terminal.openShell()
+                        } label: {
+                            Label("Open Shell", systemImage: "plus")
+                        }
+                        .buttonStyle(.bordered)
+                    }
+                    .padding(.top, 4)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .padding(32)
+            }
+        }
+    }
+
+    private func terminalTabChip(_ session: TerminalSession) -> some View {
+        let isSelected = terminal.activeSession?.id == session.id
+        return HStack(spacing: 6) {
+            Circle()
+                .fill(session.isRunning ? Color(nsColor: .systemGreen) : Color.secondary.opacity(0.5))
+                .frame(width: 6, height: 6)
+            Text(session.title)
+                .font(.system(size: 12, weight: isSelected ? .semibold : .regular))
+                .lineLimit(1)
+            Button {
+                terminal.closeSession(session.id)
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+            .help("Close session")
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 5)
+        .background(
+            isSelected
+                ? Color(nsColor: .controlAccentColor).opacity(0.14)
+                : Color(nsColor: .windowBackgroundColor).opacity(0.6),
+            in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .strokeBorder(Color(nsColor: .separatorColor).opacity(isSelected ? 0.7 : 0.4), lineWidth: 1)
+        )
+        .contentShape(Rectangle())
+        .onTapGesture {
+            terminal.activeSessionID = session.id
+            session.focus()
+        }
+    }
+
+    // MARK: - Settings (Clean Sections + Sticky Save Bar + Advanced Key Copy)
+    private var settingsPage: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 10) {
+                sectionHeading("Network Access", trailing: "LIVE · NO RESTART")
+                HStack(spacing: 12) {
+                    Toggle("Allow LAN connections", isOn: Binding(
+                        get: { store.allowLAN },
+                        set: { enabled in Task { await store.setLanEnabled(enabled) } }
+                    ))
+                    .toggleStyle(.switch)
+                    .disabled(store.isTogglingLAN)
+                    if store.isTogglingLAN {
+                        ProgressView().controlSize(.small)
+                    }
+                    Spacer()
+                    if let lanURL = store.networkStatus?.lanURL {
+                        Text(lanURL)
+                            .font(.system(size: 11.5, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                            .textSelection(.enabled)
+                        Button("Copy LAN URL") {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(lanURL, forType: .string)
+                            store.showNotice(.success, "Copied \(lanURL) to clipboard.", autoDismiss: true)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    }
+                }
+                Text(store.allowLAN
+                     ? "A separate LAN listener is active for authenticated inference (/v1/*). Local coding tools and admin controls remain on the internal loopback port."
+                     : "This Mac only. Local coding tools connect automatically on an internally managed loopback port.")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(store.allowLAN ? Color(nsColor: .systemOrange) : .secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(14)
+            .flashSurface()
+
+            VStack(alignment: .leading, spacing: 10) {
+                sectionHeading(
+                    "Terminal CLI",
+                    trailing: (store.zshCLIInstalled || store.bashCLIInstalled) ? "INSTALLED" : "NOT INSTALLED"
+                )
+                Text("Run `aether-flash codex`, `aether-flash claude`, `aether-flash hermes`, or `aether-flash aether-pi` from any terminal without environment variables. Automatically discovers Flash and warns clearly if Flash is not running.")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 8) {
+                    Button(store.zshCLIInstalled ? "Update ~/.zshrc" : "Install in ~/.zshrc") {
+                        store.installShellCLI(profiles: [.zsh])
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(Color(nsColor: .systemOrange))
+                    .controlSize(.small)
+
+                    Button(store.bashCLIInstalled ? "Update ~/.bashrc" : "Install in ~/.bashrc") {
+                        store.installShellCLI(profiles: [.bash])
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+
+                    Button("Install in Both") {
+                        store.installShellCLI(profiles: [.zsh, .bash])
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+
+                    Spacer()
+
+                    if store.zshCLIInstalled || store.bashCLIInstalled {
+                        Button("Remove", role: .destructive) {
+                            store.removeShellCLI(profiles: [.zsh, .bash])
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    }
+                }
+                if store.zshCLIInstalled || store.bashCLIInstalled {
+                    let active = [
+                        store.zshCLIInstalled ? "~/.zshrc" : nil,
+                        store.bashCLIInstalled ? "~/.bashrc" : nil,
+                    ].compactMap { $0 }.joined(separator: " & ")
+                    Text("Configured in \(active) · zero secrets stored · open a new terminal or run `source ~/.zshrc` to use.")
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .padding(14)
+            .flashSurface()
+
+            VStack(alignment: .leading, spacing: 10) {
+                sectionHeading("Model Storage", trailing: "VISIBLE FOLDER")
+                HStack(spacing: 8) {
+                    TextField("/Users/you/Aether Flash Models", text: $store.modelDirectory)
+                        .textFieldStyle(.roundedBorder)
+                    Button("Choose…") { chooseDirectory() }.buttonStyle(.bordered)
+                }
+                Text("Models live in a visible folder outside ~/.cache/huggingface. Changing this path applies after restarting Flash; existing files are not moved.")
+                    .font(.system(size: 11.5)).foregroundStyle(.secondary)
+            }
+            .padding(14)
+            .flashSurface()
+
+            VStack(alignment: .leading, spacing: 10) {
+                sectionHeading("Runtime Limits", trailing: "APPLIES ON MODEL START")
+                HStack(alignment: .top, spacing: 18) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        labeledField("Default context tokens", text: $store.contextLimit, placeholder: "Automatic")
+                        HStack(spacing: 6) {
+                            ForEach([("Auto", ""), ("80K", "81920"), ("128K", "131072"), ("256K", "262144")], id: \.0) { label, value in
+                                let active = store.contextLimit.trimmingCharacters(in: .whitespacesAndNewlines) == value
+                                Button(label) {
+                                    store.contextLimit = value
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                                .tint(active ? Color(nsColor: .systemOrange) : nil)
+                            }
+                        }
+                    }
+                    labeledField("Concurrent requests (1–64)", text: $store.concurrentRequests, placeholder: "4")
+                }
+                Text("Flash limits the requested context using a memory estimate. Splash checks its own memory plan at startup. Restart the active model after saving for new limits to take effect.")
+                    .font(.system(size: 11.5)).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(14)
+            .flashSurface()
+
+            VStack(alignment: .leading, spacing: 10) {
+                sectionHeading("Splash Engine & Advanced", trailing: "BUNDLED")
+                factRow("Hardware track", value: store.enginePackages?.track ?? store.health?.engineTrack ?? "—")
+                factRow("Bundled version", value: store.enginePackages?.bundledVersion ?? "—")
+                factRow("Active runtime", value: store.enginePackages?.activeVersion ?? "Bundled runtime")
+                if let prev = store.enginePackages?.previousVersion {
+                    factRow("Previous version", value: prev)
+                }
+                Divider()
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Admin API Key").font(.system(size: 12, weight: .medium))
+                        Text("Only needed for advanced scripts calling Flash’s management API directly.")
+                            .font(.system(size: 11)).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button("Copy Admin Key") { store.copyAdminKey() }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                }
+            }
+            .padding(14)
+            .flashSurface(subtle: true)
+        }
+    }
+
+    private var settingsSaveBar: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "pencil.circle.fill")
+                .foregroundStyle(Color(nsColor: .systemOrange))
+            Text("You have unsaved settings changes.")
+                .font(.system(size: 12, weight: .medium))
+            Spacer()
+            Button("Discard") { store.resetSettingsDrafts() }
+                .buttonStyle(.bordered)
+            Button("Save Settings") { Task { await store.saveSettings() } }
+                .buttonStyle(.borderedProminent)
+                .tint(Color(nsColor: .systemOrange))
+        }
+        .padding(.horizontal, 24)
+        .padding(.vertical, 12)
+        .background(Color(nsColor: .controlBackgroundColor))
+        .overlay(alignment: .top) { hairline }
+    }
+
+    private func startModelToLaunchSheet(agent: String) -> some View {
+        let agentName = FlashAppStore.agentDisplayName(agent)
+        let readyModel = store.preferredModelToStart
+        let downloadModel = store.preferredModelToDownload
+        return VStack(alignment: .leading, spacing: 16) {
+            HStack(spacing: 12) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(Color(nsColor: .systemOrange).opacity(0.16))
+                        .frame(width: 42, height: 42)
+                    Image(systemName: "bolt.fill")
+                        .font(.system(size: 19, weight: .semibold))
+                        .foregroundStyle(Color(nsColor: .systemOrange))
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(readyModel != nil ? "Start a model to launch \(agentName)" : "Download a model to launch \(agentName)")
+                        .font(.system(size: 15, weight: .semibold))
+                    Text(readyModel != nil
+                         ? "No local model is currently running. Start one right here and \(agentName) will open automatically."
+                         : "You need at least one installed DFlash2 model before launching \(agentName).")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+
+            if let model = readyModel {
+                HStack(spacing: 10) {
+                    Image(systemName: "checkmark.circle.fill")
+                        .foregroundStyle(Color(nsColor: .systemGreen))
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 6) {
+                            Text(model.family)
+                                .font(.system(size: 13, weight: .semibold))
+                            pill(FlashAppStore.quantLabel(for: model), tint: Color(nsColor: .controlAccentColor))
+                        }
+                        Text(FlashAppStore.plainDescription(for: model))
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
+                    }
+                    Spacer()
+                }
+                .padding(12)
+                .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(Color(nsColor: .systemOrange).opacity(0.45), lineWidth: 1))
+
+                if store.isStartingForLaunch {
+                    HStack(spacing: 10) {
+                        ProgressView().controlSize(.small)
+                        Text("Starting \(model.family) (\(FlashAppStore.quantLabel(for: model)))… \(agentName) will launch automatically when ready.")
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.vertical, 2)
+                }
+
+                HStack {
+                    Button("Choose Another Model") {
+                        store.pendingLaunchAgent = nil
+                        store.page = .models
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(store.isStartingForLaunch)
+                    Spacer()
+                    Button("Cancel") {
+                        store.pendingLaunchAgent = nil
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(store.isStartingForLaunch)
+                    Button {
+                        Task { await store.startModelAndLaunch(model: model, agent: agent) }
+                    } label: {
+                        Label(store.isStartingForLaunch ? "Starting…" : "Start Model & Launch \(agentName)", systemImage: "bolt.fill")
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(Color(nsColor: .systemOrange))
+                    .disabled(store.isStartingForLaunch)
+                }
+            } else {
+                HStack {
+                    Button("Cancel") {
+                        store.pendingLaunchAgent = nil
+                    }
+                    .buttonStyle(.bordered)
+                    Spacer()
+                    Button("Open Models") {
+                        store.pendingLaunchAgent = nil
+                        store.page = .models
+                    }
+                    .buttonStyle(.bordered)
+                    if let rec = downloadModel, store.hasModelFeed {
+                        Button {
+                            store.pendingLaunchAgent = nil
+                            store.page = .models
+                            Task { await store.downloadModel(rec) }
+                        } label: {
+                            Label("Download \(rec.family) (\(FlashAppStore.quantLabel(for: rec)))", systemImage: "arrow.down.circle")
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(Color(nsColor: .systemOrange))
+                    }
+                }
+            }
+        }
+        .padding(20)
+        .frame(width: 470)
+    }
+
+    // MARK: - Shared Helpers
+    private var statusColor: Color {
+        switch store.engine?.phase {
+        case "ready": Color(nsColor: .systemGreen)
+        case "starting", "recovering", "stopping": Color(nsColor: .systemOrange)
+        case "failed": Color(nsColor: .systemRed)
+        default: Color.secondary
+        }
+    }
+    private var statusLabel: String { store.engine?.phase.capitalized ?? "Connecting" }
+    private var hairline: some View { Rectangle().fill(Color(nsColor: .separatorColor).opacity(0.5)).frame(height: 1) }
+
+    private func pill(_ text: String, tint: Color) -> some View {
+        Text(text)
+            .font(.system(size: 11, weight: .medium))
+            .padding(.horizontal, 7).padding(.vertical, 2)
+            .background(tint.opacity(0.12), in: Capsule())
+            .foregroundStyle(tint)
+    }
+
+    private func metricCard(label: String, value: String, detail: String? = nil, action: (() -> Void)? = nil) -> some View {
+        let content = VStack(alignment: .leading, spacing: 5) {
+            Text(label).font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
+            Text(value).font(.system(size: 20, weight: .semibold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.75)
+            if let detail {
+                Text(detail).font(.system(size: 11)).foregroundStyle(.tertiary).lineLimit(1)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(14)
+        .flashSurface()
+
+        return Group {
+            if let action {
+                Button(action: action) { content }.buttonStyle(.plain)
+            } else {
+                content
+            }
+        }
+    }
+
+    private func sectionHeading(_ title: String, trailing: String) -> some View {
+        HStack {
+            Text(title).font(.system(size: 13, weight: .semibold))
+            Spacer()
+            if !trailing.isEmpty {
+                Text(trailing)
+                    .font(.system(size: 11, weight: .medium, design: .monospaced))
+                    .foregroundStyle(.tertiary)
+            }
+        }
+    }
+
+    private func inlineFact(_ label: String, value: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(label).font(.system(size: 11)).foregroundStyle(.secondary)
+            Text(value).font(.system(size: 12, weight: .medium, design: .monospaced))
+        }
+    }
+
+    private func factRow(_ label: String, value: String) -> some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text(label).font(.system(size: 12)).foregroundStyle(.secondary)
+            Spacer(minLength: 12)
+            Text(value).font(.system(size: 12, design: .monospaced))
+                .multilineTextAlignment(.trailing).lineLimit(1).truncationMode(.middle)
+                .textSelection(.enabled)
+        }
+    }
+
+    private func detailRow(_ label: String, value: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            Text(label).font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
+                .frame(width: 96, alignment: .leading)
+            Text(value).font(.system(size: 11, design: .monospaced))
+                .foregroundStyle(.primary).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func emptyLine(_ text: String) -> some View {
+        Text(text).font(.system(size: 12)).foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, minHeight: 56, alignment: .center)
+    }
+
+    private func emptyPanel(_ text: String) -> some View {
+        Label(text, systemImage: "memorychip")
+            .font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, minHeight: 84, alignment: .leading)
+            .padding(.horizontal, 18)
+            .flashSurface()
+    }
+
+    private func aggregateTable(
+        title: String,
+        rows: [UsageAggregate],
+        showAll: Binding<Bool>,
+        formatKey: ((String) -> String)? = nil
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            sectionHeading(title, trailing: "ROLLUP")
+            if rows.isEmpty { emptyLine("No data in this range.") }
+            ForEach(showAll.wrappedValue ? rows : Array(rows.prefix(8))) { row in
+                let label = row.key.isEmpty ? "Unknown" : (formatKey?(row.key) ?? row.key)
+                HStack(spacing: 10) {
+                    Text(label)
+                        .font(.system(size: 12, design: .monospaced)).lineLimit(1).truncationMode(.middle)
+                    Spacer(minLength: 4)
+                    Text("\(number(row.requests)) req").font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary)
+                    Text(speed(row.decodeTokPerSec)).font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary)
+                }
+                .padding(.vertical, 5)
+                .overlay(alignment: .bottom) { hairline }
+            }
+            if rows.count > 8 {
+                Button(showAll.wrappedValue ? "Show less" : "Show all \(rows.count)") {
+                    showAll.wrappedValue.toggle()
+                }.buttonStyle(.link).font(.system(size: 12))
+            }
+        }
+        .padding(16).frame(maxWidth: .infinity, alignment: .leading)
+        .flashSurface()
+    }
+
+    private func labeledField(_ title: String, text: Binding<String>, placeholder: String) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(title).font(.system(size: 12, weight: .medium))
+            TextField(placeholder, text: text).textFieldStyle(.roundedBorder).frame(maxWidth: 240)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func chooseDirectory() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.canCreateDirectories = true
+        panel.prompt = "Use This Folder"
+        if panel.runModal() == .OK, let url = panel.url { store.modelDirectory = url.path }
+    }
+
+    private func exportTraces() async {
+        do {
+            let data = try await store.client.exportTraces(range: store.range)
+            let panel = NSSavePanel()
+            panel.nameFieldStringValue = "aether-flash-traces-\(store.range).ndjson"
+            guard panel.runModal() == .OK, let url = panel.url else { return }
+            try data.write(to: url, options: .atomic)
+            store.showNotice(.success, "Exported \(data.split(separator: 10).count) trace records.", autoDismiss: true)
+        } catch {
+            store.showNotice(.error, error.localizedDescription)
+        }
+    }
+
+    private func number(_ value: Int?) -> String {
+        guard let value else { return "—" }
+        return value.formatted(.number)
+    }
+    private func latency(_ value: Double?) -> String {
+        guard let value else { return "—" }
+        return value < 1000 ? "\(Int(value.rounded())) ms" : String(format: "%.1f s", value / 1000)
+    }
+    private func speed(_ value: Double?) -> String {
+        guard let value, value > 0 else { return "—" }
+        return String(format: "%.1f tok/s", value)
+    }
+}
+
+private extension View {
+    func flashSurface(subtle: Bool = false) -> some View {
+        background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(subtle ? Color(nsColor: .controlBackgroundColor).opacity(0.45) : Color(nsColor: .controlBackgroundColor))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(Color(nsColor: .separatorColor).opacity(0.55), lineWidth: 1)
+                .allowsHitTesting(false)
+        )
+    }
+}

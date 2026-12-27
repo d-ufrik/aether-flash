@@ -1,0 +1,170 @@
+diff --git a/packages/coding-agent/src/core/agent-session-runtime.ts b/packages/coding-agent/src/core/agent-session-runtime.ts
+index 0a1d78f..e180899 100644
+--- a/packages/coding-agent/src/core/agent-session-runtime.ts
++++ b/packages/coding-agent/src/core/agent-session-runtime.ts
+@@ -282,6 +282,33 @@ export class AgentSessionRuntime {
+ 		return { cancelled: false };
+ 	}
+ 
++	async changeDirectory(
++		targetCwd: string,
++		options?: {
++			withSession?: (ctx: ReplacedSessionContext) => Promise<void>;
++		},
++	): Promise<{ previousCwd: string; cwd: string }> {
++		const previousCwd = this.cwd;
++		const resolvedCwd = resolvePath(targetCwd);
++		process.chdir(resolvedCwd);
++
++		const previousSessionFile = this.session.sessionFile;
++		const sessionManager = this.session.sessionManager;
++		sessionManager.setCwd(resolvedCwd);
++
++		await this.teardownCurrent("reload", sessionManager.getSessionFile());
++		this.apply(
++			await this.createRuntime({
++				cwd: resolvedCwd,
++				agentDir: this.services.agentDir,
++				sessionManager,
++				sessionStartEvent: { type: "session_start", reason: "reload", previousSessionFile },
++			}),
++		);
++		await this.finishSessionReplacement(options?.withSession);
++		return { previousCwd, cwd: resolvedCwd };
++	}
++
+ 	async fork(
+ 		entryId: string,
+ 		options?: { position?: "before" | "at"; withSession?: (ctx: ReplacedSessionContext) => Promise<void> },
+diff --git a/packages/coding-agent/src/core/session-manager.ts b/packages/coding-agent/src/core/session-manager.ts
+index cf03961..b42501a 100644
+--- a/packages/coding-agent/src/core/session-manager.ts
++++ b/packages/coding-agent/src/core/session-manager.ts
+@@ -1162,6 +1162,21 @@ export class SessionManager {
+ 		return this.cwd;
+ 	}
+ 
++	setCwd(newCwd: string): void {
++		this.cwd = resolvePath(newCwd);
++		if (!this.flushed) {
++			const header = this.fileEntries.find((e): e is SessionHeader => e.type === "session");
++			if (header) {
++				header.cwd = this.cwd;
++			}
++			if (this.persist && !this.customSessionDir) {
++				this.sessionDir = getDefaultSessionDirPath(this.cwd);
++				const fileTimestamp = (header?.timestamp ?? new Date().toISOString()).replace(/[:.]/g, "-");
++				this.sessionFile = join(this.sessionDir, `${fileTimestamp}_${this.sessionId}.jsonl`);
++			}
++		}
++	}
++
+ 	/** Directory where /new, /fork and /clone create session files: the custom directory or the cwd's default. */
+ 	getSessionDir(): string {
+ 		return this.sessionDir;
+diff --git a/packages/coding-agent/src/core/slash-commands.ts b/packages/coding-agent/src/core/slash-commands.ts
+index 97b2caa..8f05775 100644
+--- a/packages/coding-agent/src/core/slash-commands.ts
++++ b/packages/coding-agent/src/core/slash-commands.ts
+@@ -17,6 +17,7 @@ export interface BuiltinSlashCommand {
+ }
+ 
+ export const BUILTIN_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
++	{ name: "cd", description: "Change the session working directory", argumentHint: "<path>" },
+ 	{ name: "settings", description: "Open settings menu" },
+ 	{ name: "model", description: "Select model (opens selector UI)", argumentHint: "<provider/model>" },
+ 	{ name: "tree", description: "Navigate session tree (switch branches)" },
+diff --git a/packages/coding-agent/src/modes/interactive/interactive-mode.ts b/packages/coding-agent/src/modes/interactive/interactive-mode.ts
+index e41f847..abaa06e 100644
+--- a/packages/coding-agent/src/modes/interactive/interactive-mode.ts
++++ b/packages/coding-agent/src/modes/interactive/interactive-mode.ts
+@@ -3444,6 +3444,12 @@ export class InteractiveMode {
+ 			if (!text) return;
+ 
+ 			// Handle commands
++			if (text === "/cd" || text.startsWith("/cd ")) {
++				const rawPath = text.startsWith("/cd ") ? text.slice(4).trim() : "";
++				this.editor.setText("");
++				await this.handleCdCommand(rawPath);
++				return;
++			}
+ 			if (text === "/settings") {
+ 				this.showSettingsSelector();
+ 				this.editor.setText("");
+@@ -6787,6 +6790,76 @@ export class InteractiveMode {
+ 	// Command handlers
+ 	// =========================================================================
+ 
++	private previousCwd?: string;
++
++	private async handleCdCommand(rawArg: string): Promise<void> {
++		if (this.session.isStreaming) {
++			this.showWarning("Wait for the current response to finish before changing directory.");
++			return;
++		}
++		if (this.session.isCompacting) {
++			this.showWarning("Wait for compaction to finish before changing directory.");
++			return;
++		}
++
++		const currentCwd = this.sessionManager.getCwd();
++		if (!rawArg) {
++			this.showStatus(`Current directory: ${currentCwd} (use /cd <path> to change)`);
++			return;
++		}
++
++		let targetArg = rawArg;
++		if (
++			(targetArg.startsWith('"') && targetArg.endsWith('"')) ||
++			(targetArg.startsWith("'") && targetArg.endsWith("'"))
++		) {
++			targetArg = targetArg.slice(1, -1);
++		}
++
++		let targetPath: string;
++		if (targetArg === "-") {
++			if (!this.previousCwd) {
++				this.showWarning("No previous directory recorded in this session.");
++				return;
++			}
++			targetPath = this.previousCwd;
++		} else if (targetArg === "~") {
++			targetPath = os.homedir();
++		} else if (targetArg.startsWith("~/")) {
++			targetPath = path.join(os.homedir(), targetArg.slice(2));
++		} else {
++			targetPath = path.resolve(currentCwd, targetArg);
++		}
++
++		let resolvedTarget: string;
++		try {
++			const stat = fs.statSync(targetPath);
++			if (!stat.isDirectory()) {
++				this.showError(`Not a directory: ${targetPath}`);
++				return;
++			}
++			resolvedTarget = fs.realpathSync(targetPath);
++		} catch (err) {
++			const message = err instanceof Error ? err.message : String(err);
++			this.showError(`Cannot change directory to ${targetPath}: ${message}`);
++			return;
++		}
++
++		if (resolvedTarget === currentCwd) {
++			this.showStatus(`Already in ${resolvedTarget}`);
++			return;
++		}
++
++		try {
++			const { previousCwd, cwd } = await this.runtimeHost.changeDirectory(resolvedTarget);
++			this.previousCwd = previousCwd;
++			this.showStatus(`Changed directory to ${cwd}`);
++		} catch (err) {
++			const message = err instanceof Error ? err.message : String(err);
++			this.showError(`Failed to change directory: ${message}`);
++		}
++	}
++
+ 	private async handleReloadCommand(): Promise<void> {
+ 		if (this.session.isStreaming) {
+ 			this.showWarning("Wait for the current response to finish before reloading.");

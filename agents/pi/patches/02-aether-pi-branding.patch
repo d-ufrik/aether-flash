@@ -1,0 +1,29 @@
+diff --git a/packages/coding-agent/src/modes/interactive/interactive-mode.ts b/packages/coding-agent/src/modes/interactive/interactive-mode.ts
+index e41f847..8e3f6ce 100644
+--- a/packages/coding-agent/src/modes/interactive/interactive-mode.ts
++++ b/packages/coding-agent/src/modes/interactive/interactive-mode.ts
+@@ -1174,12 +1174,9 @@ export class InteractiveMode {
+ 			// Built on demand so the header follows theme changes. The logo's first line carries the version,
+ 			// its second line the first line of key hints. Terminals that cannot render the logo get a
+ 			// "Pi vX" line instead, with the key hints below it.
+-			const showLogo = supportsPiLogo();
+-			const withLogo = (hints: string) => {
+-				if (!showLogo) return `${piWordmark()} ${theme.fg("dim", `v${this.version}`)}\n${hints}`;
+-				const [top, bottom] = piLogoLines();
+-				return `${top} ${theme.fg("dim", `v${this.version}`)}\n${bottom} ${hints}`;
+-			};
++			const showLogo = false;
++			const withLogo = (hints: string) =>
++				`${theme.bold(theme.fg("accent", "⚡ Aether Pi"))} ${theme.fg("dim", `v${this.version} · local via Aether Flash`)}\n${hints}`;
+ 
+ 			// Build startup instructions using keybinding hint helpers
+ 			const hint = (keybinding: AppKeybinding, description: string) => keyHint(keybinding, description);
+@@ -1223,7 +1220,7 @@ export class InteractiveMode {
+ 					`Press ${keyText("app.tools.expand")} to show full startup help${showDetails ? " and loaded resources" : ""}.`,
+ 				);
+ 			const onboarding = () =>
+-				theme.fg("dim", `Pi can explain its own features and look up its docs. Ask it how to use or extend Pi.`);
++				theme.fg("dim", `Aether Pi runs locally through Aether Flash. Use /cd <path> to move into a project folder, / for commands, or ! for shell.`);
+ 			const header = new BuiltInHeader(
+ 				() => `${withLogo(compactInstructions())}\n${compactOnboarding()}\n\n${onboarding()}`,
+ 				() => `${withLogo(expandedInstructions())}\n\n${onboarding()}`,
