@@ -164,6 +164,8 @@ cat > "${APP_BUNDLE}/Contents/Info.plist" <<EOF
   <string>${SPARKLE_PUBLIC_KEY}</string>
   <key>SUEnableAutomaticChecks</key>
   <true/>
+  <key>SUScheduledCheckInterval</key>
+  <integer>3600</integer>
 </dict>
 </plist>
 EOF

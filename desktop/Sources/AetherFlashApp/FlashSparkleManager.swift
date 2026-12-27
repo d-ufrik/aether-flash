@@ -79,11 +79,15 @@ final class FlashSparkleManager: NSObject {
         if configured {
             let proxy = FlashSparkleDelegate()
             self.delegateProxy = proxy
-            self.updaterController = SPUStandardUpdaterController(
+            let controller = SPUStandardUpdaterController(
                 startingUpdater: startBackgroundChecks,
                 updaterDelegate: proxy,
                 userDriverDelegate: nil
             )
+            // Check for new versions at least every 1 hour (3600s, Sparkle 2 minimum).
+            controller.updater.automaticallyChecksForUpdates = true
+            controller.updater.updateCheckInterval = 3600
+            self.updaterController = controller
         } else {
             self.delegateProxy = nil
             self.updaterController = nil

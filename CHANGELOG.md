@@ -2,6 +2,9 @@
 
 All notable changes to **Aether Flash** are documented in this file.
 
+## [0.6.10] — 2026-12-27
+- **Activated live Sparkle 2 auto-updates with 1-hour check interval:** Configured `SUScheduledCheckInterval = 3600` (1 hour) in `Info.plist` and `FlashSparkleManager.swift`, and published the signed `appcast.xml` + DMG feed to `https://flash-models.deivid.ws/app/macos/appcast.xml`.
+
 ## [0.6.9] — 2026-12-27
 - **Fixed Dock icon activation policy (`main.swift`):** Changed `app.setActivationPolicy(.accessory)` → `.regular` in `main.swift` so Aether Flash reliably displays its native macOS Dock icon and `⌘Tab` presence immediately on launch.
 - **Fixed `--max-memory` forwarding & 16 GB MacBook warmup reliability (`supervisor.rs`, `catalog.rs`):** Forwarded `--max-memory <N>G` to Splash whenever `max_memory_gb` is set or on `<= 16 GB` Macs (defaulting 16 GB hosts to `10G`), preventing macOS GUI memory-pressure warmup failures on 16 GB MacBooks.
