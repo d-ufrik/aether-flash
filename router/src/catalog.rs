@@ -594,15 +594,10 @@ pub fn plan_launch(host: &HostHardware, req: &PlanRequest) -> anyhow::Result<Lau
     }
 
     let mut warnings = Vec::new();
-    if !entry.validated {
-        if !req.allow_unvalidated_candidate {
-            anyhow::bail!(
-                "model '{}' is an unvalidated candidate (validated=false); pass allow_unvalidated_candidate: true for development QA only",
-                entry.engine_id
-            );
-        }
-        warnings.push(
-            "Unvalidated candidate override enabled: model has not yet passed hardware validation for this release.".into(),
+    if !entry.validated && !req.allow_unvalidated_candidate {
+        anyhow::bail!(
+            "model '{}' is an unvalidated candidate (validated=false); pass allow_unvalidated_candidate: true for development QA only",
+            entry.engine_id
         );
     }
 

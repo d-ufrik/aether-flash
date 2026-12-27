@@ -2,6 +2,10 @@
 
 All notable changes to **Aether Flash** are documented in this file.
 
+## [0.6.8] — 2026-12-27
+- **Removed unvalidated-candidate warning banner:** Stopped emitting the internal `"Unvalidated candidate override enabled"` dev notice in `catalog.rs` so the Overview and Models UI stays clean for end users.
+- Updated repository and landing-page screenshots to live `v0.6.8` Models & Usage views.
+
 ## [0.6.7] — 2026-12-27
 - **Fixed Quit hang (`Aether Flash (Not Responding)`):** Replaced unbounded `proc.waitUntilExit()` on the main thread in `RouterProcess.stop()` with a bounded 1.5 s graceful wait + `SIGKILL` fallback, closed the menu bar popover before calling `NSApp.terminate(nil)`, and tightened the router's shutdown grace period from 10 s to 1 s so idle HTTP keep-alive connections never stall exit.
 

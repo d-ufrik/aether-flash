@@ -5,7 +5,9 @@
 Aether Flash is a **native macOS desktop app** and local OpenAI/Anthropic-compatible router built for developers who want frontier-class local coding models (`Qwen4-35B-A3B` with DFlash2) running at **44–255+ tok/s** on any Apple Silicon Mac (M1 or newer, 16 GB+ unified memory) — with bundled **Aether Pi** and one-command integration for **Codex**, **Claude Code**, **OpenCode**, and **Hermes**.
 
 <p align="center">
-  <img src="assets/flash-ui.jpg" alt="Aether Flash Native macOS App" width="380" />
+  <img src="assets/flash-models.jpg" alt="Aether Flash — Models" width="340" />
+  &nbsp;&nbsp;
+  <img src="assets/flash-usage.jpg" alt="Aether Flash — Usage & Telemetry" width="340" />
 </p>
 
 ---
