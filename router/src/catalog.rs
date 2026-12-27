@@ -686,7 +686,11 @@ pub fn plan_launch(host: &HostHardware, req: &PlanRequest) -> anyhow::Result<Lau
     let bytes_per_token = (64 * 1024_u64) + (16 * 1024_u64) * extra_lanes;
     let estimated_tokens = u32::try_from(kv_headroom_bytes / bytes_per_token).unwrap_or(u32::MAX);
     let aligned_tokens = (estimated_tokens / 4096) * 4096;
-    let safe_max_context = aligned_tokens.clamp(1024, entry.hard_max_context());
+    // Splash mmaps/streams MoE weights under `--max-memory`, so even on 16 GB Macs
+    // where `estimated_weights_gb` (~12 GiB) exceeds the 10 GiB resident budget,
+    // coding agents still get at least 80K context (empirically verified on M1/M2/M4 16 GB).
+    let min_coding_context = 81_920_u32.min(entry.hard_max_context());
+    let safe_max_context = aligned_tokens.clamp(min_coding_context, entry.hard_max_context());
 
     let (effective_max_context, clamped) = match req.max_context {
         None => (safe_max_context.min(entry.max_native_context), false),
