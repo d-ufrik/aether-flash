@@ -2,6 +2,9 @@
 
 All notable changes to **Aether Flash** are documented in this file.
 
+## [0.6.7] — 2026-12-27
+- **Fixed Quit hang (`Aether Flash (Not Responding)`):** Replaced unbounded `proc.waitUntilExit()` on the main thread in `RouterProcess.stop()` with a bounded 1.5 s graceful wait + `SIGKILL` fallback, closed the menu bar popover before calling `NSApp.terminate(nil)`, and tightened the router's shutdown grace period from 10 s to 1 s so idle HTTP keep-alive connections never stall exit.
+
 ## [0.6.6] — 2026-12-27
 - Enabled a full native macOS **Dock icon** and `⌘Tab` App Switcher presence (`NSApp.setActivationPolicy(.regular)`, removed `LSUIElement` from `Info.plist`) alongside the menu bar status popover, so users can summon Aether Flash directly from the Dock, Spotlight, or menu bar.
 - Added native UI screenshot to `README.md`.

@@ -1040,9 +1040,9 @@ async fn main() -> Result<()> {
                 }
             } => {
                 let _ = shutdown_tx.send(());
-                match tokio::time::timeout(std::time::Duration::from_secs(10), &mut server).await {
+                match tokio::time::timeout(std::time::Duration::from_secs(1), &mut server).await {
                     Ok(result) => result?,
-                    Err(_) => tracing::warn!("closing active requests after shutdown grace period"),
+                    Err(_) => tracing::warn!("closing idle/active connections after shutdown grace period"),
                 }
             }
         }
@@ -1050,13 +1050,10 @@ async fn main() -> Result<()> {
     lan_controller.shutdown().await;
     let _ = std::fs::remove_file(&runtime_path);
     if let Some(supervisor) = supervisor {
-        supervisor
-            .stop(true)
-            .await
-            .context("stopping managed Splash")?;
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(3), supervisor.stop(true)).await;
     }
     drop(audit_sender);
-    audit_task.await.context("audit writer task failed")?;
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(2), audit_task).await;
     Ok(())
 }
 

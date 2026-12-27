@@ -282,5 +282,10 @@ final class MenubarApp: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         sparkle?.checkForUpdates(nil)
     }
 
-    @objc private func quitApp() { NSApp.terminate(nil) }
+    @objc private func quitApp() {
+        closePopover()
+        DispatchQueue.main.async {
+            NSApp.terminate(nil)
+        }
+    }
 }

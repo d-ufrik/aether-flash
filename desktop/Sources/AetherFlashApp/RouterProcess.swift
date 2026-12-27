@@ -182,10 +182,21 @@ final class RouterProcess {
     }
 
     func stop() {
-        guard let proc = process, proc.isRunning else { return }
-        proc.terminate()
-        proc.waitUntilExit()
+        guard let proc = process else { return }
         process = nil
+        guard proc.isRunning else { return }
+        let pid = proc.processIdentifier
+        proc.terminate()
+        // Wait briefly (max 1.5s) for clean router + Splash teardown without hanging the UI.
+        let deadline = Date().addingTimeInterval(1.5)
+        while proc.isRunning && Date() < deadline {
+            Thread.sleep(forTimeInterval: 0.05)
+        }
+        if proc.isRunning && pid > 0 {
+            Darwin.kill(pid, SIGKILL)
+            var status: Int32 = 0
+            _ = Darwin.waitpid(pid, &status, WNOHANG)
+        }
     }
 
 }
