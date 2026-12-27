@@ -6,6 +6,29 @@ Aether Flash is a native macOS menu bar app and local OpenAI/Anthropic-compatibl
 
 ---
 
+## Download & Install
+
+> Requires an **Apple Silicon Mac** (M1 / M2 / M3 / M4, **16 GB+ unified memory**) running **macOS 26.4+**.
+
+### Option 1 — One-Line Installer (Recommended)
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/d-ufrik/aether-flash/main/install.sh | sh
+```
+
+Verifies your Mac, downloads the latest signed DMG, checks its integrity, installs **Aether Flash.app** into `/Applications`, and launches it automatically.
+
+### Option 2 — Direct `.dmg` Download
+
+- **Direct DMG (Apple Silicon):** [Aether-Flash-latest-arm64.dmg](https://github.com/d-ufrik/aether-flash/releases/latest/download/Aether-Flash-latest-arm64.dmg)
+- **All Releases & Checksums:** [GitHub Releases](https://github.com/d-ufrik/aether-flash/releases/latest)
+
+1. Open `Aether-Flash-latest-arm64.dmg`.
+2. Drag **Aether Flash** into **Applications**.
+3. Open **Aether Flash** from Applications — pick your recommended model and click **Run Model**.
+
+---
+
 ## Real-Time Speed Demos (1:1 Unedited)
 
 Same 512-token Python CLI prompt (`todo.py` with `add`, `list`, `done`) recorded in **1:1 real time** against live Aether Flash instances:
