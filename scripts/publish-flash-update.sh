@@ -122,13 +122,18 @@ if [[ "${DRY_RUN}" == "1" ]]; then
   exit 0
 fi
 
-if ! command -v rclone >/dev/null 2>&1; then
-  echo "rclone not found; install rclone with an r2 remote to upload ${APPCAST} and ${DMG}." >&2
+R2_SCRIPT="${AETHER_FLASH_R2_SCRIPT:-${HOME}/.agents/skills/cloudflare-expert/scripts/r2.sh}"
+if [[ -x "${R2_SCRIPT}" ]]; then
+  "${R2_SCRIPT}" put "${BUCKET}" "${VERSIONED_PATH}" "${DMG}"
+  "${R2_SCRIPT}" put "${BUCKET}" "${LATEST_PATH}" "${DMG}"
+  "${R2_SCRIPT}" put "${BUCKET}" "${PREFIX}/appcast.xml" "${APPCAST}"
+elif command -v rclone >/dev/null 2>&1; then
+  rclone copyto --progress "${DMG}" "${R2_REMOTE}/${VERSIONED_PATH}"
+  rclone copyto --progress "${DMG}" "${R2_REMOTE}/${LATEST_PATH}"
+  rclone copyto --header-upload "Cache-Control: no-cache, max-age=60" "${APPCAST}" "${R2_REMOTE}/${PREFIX}/appcast.xml"
+else
+  echo "Neither cloudflare-expert/scripts/r2.sh nor rclone found to upload ${APPCAST} and ${DMG}." >&2
   exit 1
 fi
-
-rclone copyto --progress "${DMG}" "${R2_REMOTE}/${VERSIONED_PATH}"
-rclone copyto --progress "${DMG}" "${R2_REMOTE}/${LATEST_PATH}"
-rclone copyto --header-upload "Cache-Control: no-cache, max-age=60" "${APPCAST}" "${R2_REMOTE}/${PREFIX}/appcast.xml"
 
 echo "Published Aether Flash ${VERSION} to ${FEED_URL}"
