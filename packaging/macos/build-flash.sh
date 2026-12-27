@@ -158,8 +158,6 @@ cat > "${APP_BUNDLE}/Contents/Info.plist" <<EOF
   <string>${VERSION}</string>
   <key>LSMinimumSystemVersion</key>
   <string>26.4</string>
-  <key>LSUIElement</key>
-  <true/>
   <key>SUFeedURL</key>
   <string>${UPDATE_FEED_URL}</string>
   <key>SUPublicEDKey</key>

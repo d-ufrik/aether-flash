@@ -2,6 +2,10 @@
 
 All notable changes to **Aether Flash** are documented in this file.
 
+## [0.6.6] — 2026-12-27
+- Enabled a full native macOS **Dock icon** and `⌘Tab` App Switcher presence (`NSApp.setActivationPolicy(.regular)`, removed `LSUIElement` from `Info.plist`) alongside the menu bar status popover, so users can summon Aether Flash directly from the Dock, Spotlight, or menu bar.
+- Added native UI screenshot to `README.md`.
+
 ## [0.6.5] — 2026-12-26
 - Added portable `aether-flash` agent skill (`skills/aether-flash/`) with stdlib-only `scripts/flash_ctl.py` and `--detached` self-interruption protection for `stop`, `restart`, and `switch`.
 - Bundled `skills/aether-flash` inside `Aether Flash.app` and wired `aether-flash aether-pi` to load it automatically with zero warnings.

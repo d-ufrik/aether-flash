@@ -48,6 +48,7 @@ final class MenubarApp: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         )
 
         installStandardMainMenu()
+        NSApp.setActivationPolicy(.regular)
 
         let adminKey = router.ensureAdminKey()
         _ = router.ensurePiKeyFile()

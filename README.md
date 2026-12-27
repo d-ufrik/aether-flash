@@ -2,7 +2,9 @@
 
 **Fast, zero-config local coding models on Apple Silicon — powered by Splash + DFlash2 speculative decoding.**
 
-Aether Flash is a native macOS menu bar app and local OpenAI/Anthropic-compatible router built for developers who want frontier-class local coding models (`Qwen4-35B-A3B` with DFlash2) running at **44–100+ tok/s** on 16 GB to 128 GB Apple Silicon Macs — with bundled **Aether Pi** and one-command integration for **Codex**, **Claude Code**, **OpenCode**, and **Hermes**.
+Aether Flash is a **native macOS desktop app** and local OpenAI/Anthropic-compatible router built for developers who want frontier-class local coding models (`Qwen4-35B-A3B` with DFlash2) running at **44–255+ tok/s** on any Apple Silicon Mac (M1 or newer, 16 GB+ unified memory) — with bundled **Aether Pi** and one-command integration for **Codex**, **Claude Code**, **OpenCode**, and **Hermes**.
+
+![Aether Flash Native macOS App](assets/flash-ui.jpg)
 
 ---
 
@@ -60,7 +62,7 @@ Same 512-token Python CLI prompt (`todo.py` with `add`, `list`, `done`) recorded
 
 ## Key Features
 
-- **Native macOS Menu Bar App (`Aether Flash.app`):** Compact SwiftUI console + live menu bar popover with RAM usage bar, 24h token count, measured decode `tok/s`, and `Start / Stop / Restart` controls.
+- **Native macOS Desktop App (`Aether Flash.app`):** Full Dock icon + `⌘Tab` window switching, compact SwiftUI console, and a live menu bar popover with RAM usage bar, 24h token count, measured decode `tok/s`, and `Start / Stop / Restart` controls.
 - **Curated DFlash2 Model Catalog:** Automatic hardware-tier recommendations (`Ora-2.6bpw` on 16–23 GB Macs, `Ora-3.5bpw` on 24 GB+ Macs) with fast, account-free CDN downloads and automatic startup warmup.
 - **Bundled Aether Pi:** Pre-configured, strictly isolated local coding agent inside Flash's built-in terminal with `/cd <path>` project switching and zero startup warnings.
 - **One-Command External Agents:** Install the resilient `aether-flash` shell CLI in `~/.zshrc` / `~/.bashrc` from **Settings → Terminal CLI**, then run:
