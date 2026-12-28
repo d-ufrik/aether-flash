@@ -1,0 +1,251 @@
+#!/usr/bin/env python3
+"""Shared utilities for the aether-flash-delegate skill (stdlib-only)."""
+
+from __future__ import annotations
+
+import json
+import os
+import secrets
+import shutil
+import signal
+import time
+import urllib.error
+import urllib.request
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+TASKS_ROOT = Path.home() / ".local" / "aether-flash"
+SUPPORT_DIR = Path.home() / "Library" / "Application Support" / "Aether Flash"
+DEFAULT_BIND = "127.0.0.1:8281"
+
+CLI_CANDIDATES = [
+    Path("/Applications/Aether Flash.app/Contents/MacOS/aether-flash"),
+    Path.home() / "Applications" / "Aether Flash.app" / "Contents" / "MacOS" / "aether-flash",
+]
+
+
+def utc_now() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def make_task_id() -> str:
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+    suffix = secrets.token_hex(2)
+    return f"{stamp}-{suffix}"
+
+
+def normalize_task_id(raw: str) -> str:
+    cleaned = raw.strip()
+    if cleaned.startswith("task-"):
+        cleaned = cleaned[len("task-"):]
+    if not cleaned or "/" in cleaned or "\\" in cleaned or ".." in cleaned:
+        raise ValueError(f"Invalid task ID: {raw!r}")
+    return cleaned
+
+
+def task_dir_for(task_id: str) -> Path:
+    return TASKS_ROOT / f"task-{normalize_task_id(task_id)}"
+
+
+def find_flash_cli() -> Path | None:
+    env_bin = os.environ.get("AETHER_FLASH_CLI")
+    if env_bin:
+        p = Path(env_bin).expanduser()
+        if p.is_file() and os.access(p, os.X_OK):
+            return p
+    for cand in CLI_CANDIDATES:
+        if cand.is_file() and os.access(cand, os.X_OK):
+            return cand
+    found = shutil.which("aether-flash")
+    return Path(found) if found else None
+
+
+def resolve_router_base() -> str:
+    runtime_path = SUPPORT_DIR / "runtime.json"
+    if runtime_path.is_file():
+        try:
+            data = json.loads(runtime_path.read_text(encoding="utf-8"))
+            bind = data.get("bind") or data.get("loopback_bind") or data.get("address")
+            if isinstance(bind, str) and bind.strip():
+                bind = bind.strip()
+                if bind.startswith("http://") or bind.startswith("https://"):
+                    return bind.rstrip("/")
+                return f"http://{bind}"
+        except Exception:
+            pass
+    return f"http://{DEFAULT_BIND}"
+
+
+def read_admin_key() -> str | None:
+    key_path = SUPPORT_DIR / "admin.key"
+    if key_path.is_file():
+        try:
+            val = key_path.read_text(encoding="utf-8").strip()
+            return val or None
+        except Exception:
+            return None
+    return None
+
+
+def http_get_json(url: str, token: str | None = None, timeout: float = 3.0) -> tuple[int, Any]:
+    req = urllib.request.Request(url, method="GET")
+    if token:
+        req.add_header("Authorization", f"Bearer {token}")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            body = resp.read().decode("utf-8", errors="replace")
+            return resp.status, json.loads(body) if body.strip() else {}
+    except urllib.error.HTTPError as exc:
+        body = exc.read().decode("utf-8", errors="replace")
+        try:
+            return exc.code, json.loads(body)
+        except Exception:
+            return exc.code, {"error": body}
+    except Exception as exc:
+        return 0, {"error": str(exc)}
+
+
+def probe_flash() -> dict[str, Any]:
+    base = resolve_router_base()
+    cli = find_flash_cli()
+    status_code, health = http_get_json(f"{base}/health")
+    running = status_code == 200 and isinstance(health, dict) and health.get("status") == "ok"
+
+    result: dict[str, Any] = {
+        "running": running,
+        "router_url": base,
+        "cli_path": str(cli) if cli else None,
+        "version": health.get("version") if isinstance(health, dict) else None,
+        "engine_phase": None,
+        "model_ready": False,
+        "active_model": None,
+        "effective_context_tokens": None,
+        "error": None if running else (health.get("error") if isinstance(health, dict) else "Aether Flash is not reachable"),
+    }
+    if not running:
+        return result
+
+    admin_key = read_admin_key()
+    if admin_key:
+        code, engine = http_get_json(f"{base}/api/engine/status", token=admin_key)
+        if code == 200 and isinstance(engine, dict):
+            phase = engine.get("phase")
+            result["engine_phase"] = phase
+            result["model_ready"] = phase == "ready"
+            result["active_model"] = engine.get("display_model") or engine.get("model")
+            result["effective_context_tokens"] = engine.get("effective_context_tokens")
+            if engine.get("error"):
+                result["error"] = engine.get("error")
+        code_m, models = http_get_json(f"{base}/v1/models", token=admin_key)
+        if code_m == 200 and isinstance(models, dict):
+            data = models.get("data") or []
+            if data and isinstance(data[0], dict):
+                result["active_model"] = data[0].get("id") or result["active_model"]
+                if result["effective_context_tokens"] is None:
+                    result["effective_context_tokens"] = data[0].get("context_length")
+                if result["engine_phase"] is None:
+                    result["engine_phase"] = "ready"
+                    result["model_ready"] = True
+    return result
+
+
+def pid_alive(pid: int | None) -> bool:
+    if not pid or pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+
+
+def read_meta(task_dir: Path) -> dict[str, Any]:
+    meta_path = task_dir / "meta.json"
+    if not meta_path.is_file():
+        return {}
+    try:
+        return json.loads(meta_path.read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+
+
+def write_meta(task_dir: Path, meta: dict[str, Any]) -> None:
+    tmp = task_dir / f".meta.{os.getpid()}.tmp"
+    tmp.write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
+    tmp.replace(task_dir / "meta.json")
+
+
+def reconcile_task(task_dir: Path) -> dict[str, Any]:
+    meta = read_meta(task_dir)
+    if not meta:
+        return {}
+    status = meta.get("status")
+    pid = meta.get("pid")
+    if status in ("queued", "running") and not pid_alive(pid):
+        result_path = task_dir / "result.md"
+        meta["status"] = "completed" if (result_path.is_file() and result_path.stat().st_size > 0) else "failed"
+        meta.setdefault("finished_at", utc_now())
+        if meta["status"] == "failed" and not meta.get("error"):
+            meta["error"] = "Background worker exited unexpectedly without writing result.md"
+        write_meta(task_dir, meta)
+    return meta
+
+
+def list_all_task_dirs() -> list[Path]:
+    if not TASKS_ROOT.is_dir():
+        return []
+    dirs = [p for p in TASKS_ROOT.iterdir() if p.is_dir() and p.name.startswith("task-")]
+    dirs.sort(key=lambda p: p.name, reverse=True)
+    return dirs
+
+
+def terminate_process_group(pid: int, grace_seconds: float = 3.0) -> bool:
+    """Terminate an entire detached process group cleanly (SIGTERM -> SIGKILL)."""
+    if not pid_alive(pid):
+        return False
+    try:
+        pgid = os.getpgid(pid)
+    except ProcessLookupError:
+        return False
+    except Exception:
+        pgid = pid
+
+    try:
+        os.killpg(pgid, signal.SIGTERM)
+    except ProcessLookupError:
+        return False
+    except Exception:
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except ProcessLookupError:
+            return False
+
+    deadline = time.monotonic() + grace_seconds
+    while time.monotonic() < deadline:
+        if not pid_alive(pid):
+            return True
+        time.sleep(0.15)
+
+    try:
+        os.killpg(pgid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    except Exception:
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+    return True
+
+
+def tail_file(path: Path, max_lines: int = 30) -> str:
+    if not path.is_file():
+        return ""
+    try:
+        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+        return "\n".join(lines[-max_lines:])
+    except Exception:
+        return ""
