@@ -2,6 +2,10 @@
 
 All notable changes to **Aether Flash** are documented in this file.
 
+## [0.6.13] — 2026-12-27
+- **Delegated Tasks tab & live menu bar indicator:** Added a dedicated **Tasks** tab in Aether Flash (flat hairline-divided table with live status, inline `result.md`/`progress.md`/`artifacts` inspector, and `Stop`/`Stop All` controls) plus a compact macOS menu bar indicator showing only the running count and calling coding agent(s) (e.g. `1 · codex`).
+- Auto-linked `aether-flash-delegate` into installed coding agents' skill folders (`~/.codex/skills`, `~/.claude/skills`, `~/.hermes/skills`, `~/.config/opencode/skills`, `~/.cursor/skills`).
+
 ## [0.6.12] — 2026-12-27
 - **Bundled `aether-flash-delegate` skill & opt-out Settings toggle:** Bundled `skills/aether-flash-delegate/` in `Aether Flash.app`, auto-installed into `~/.agents/skills/aether-flash-delegate` on launch when missing, and added a concise **Agent Delegation Skill** opt-out toggle in **Settings**.
 

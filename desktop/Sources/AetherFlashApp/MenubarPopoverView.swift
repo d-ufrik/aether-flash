@@ -56,10 +56,12 @@ final class HostMemorySampler: ObservableObject {
 
 struct MenubarPopoverView: View {
     @ObservedObject var store: FlashAppStore
+    @ObservedObject var delegatedTasks: DelegatedTasksStore
     @ObservedObject var memory: HostMemorySampler
     let updateAvailable: Bool
     let onOpenFlash: () -> Void
     let onOpenModels: () -> Void
+    let onOpenTasks: () -> Void
     let onLaunchPi: () -> Void
     let onCheckForUpdates: () -> Void
     let onQuit: () -> Void
@@ -189,6 +191,18 @@ struct MenubarPopoverView: View {
                 ) {
                     onDismiss()
                     onLaunchPi()
+                }
+
+                if let indicator = delegatedTasks.menuBarIndicator {
+                    menuActionRow(
+                        title: "Delegated Tasks:\(indicator)",
+                        symbol: "checklist",
+                        shortcut: nil,
+                        badgeDot: true
+                    ) {
+                        onDismiss()
+                        onOpenTasks()
+                    }
                 }
             }
 

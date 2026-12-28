@@ -84,15 +84,20 @@ final class MenubarApp: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         updateIcon(phase: "starting", auditWarning: false)
 
         appStore.$engine
-            .combineLatest(appStore.$health)
+            .combineLatest(appStore.$health, appStore.delegatedTasks.$tasks)
             .receive(on: RunLoop.main)
-            .sink { [weak self] engine, health in
+            .sink { [weak self] engine, health, _ in
                 let auditWarning = (health?.auditDropped ?? 0) > 0 || (health?.auditLost ?? 0) > 0
-                self?.updateIcon(phase: engine?.phase ?? "stopped", auditWarning: auditWarning)
+                self?.updateIcon(
+                    phase: engine?.phase ?? "stopped",
+                    auditWarning: auditWarning,
+                    taskIndicator: appStore.delegatedTasks.menuBarIndicator
+                )
             }
             .store(in: &cancellables)
 
         appStore.startPolling()
+        appStore.delegatedTasks.startPolling()
         win.show()
     }
 
@@ -102,6 +107,7 @@ final class MenubarApp: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         DistributedNotificationCenter.default().removeObserver(self)
         store?.terminal.terminateAll()
         store?.stopPolling()
+        store?.delegatedTasks.stopPolling()
         router.stop()
         if instanceLockFD >= 0 {
             Darwin.close(instanceLockFD)
@@ -177,7 +183,7 @@ final class MenubarApp: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         NSApp.mainMenu = mainMenu
     }
 
-    private func updateIcon(phase: String, auditWarning: Bool) {
+    private func updateIcon(phase: String, auditWarning: Bool, taskIndicator: String? = nil) {
         guard let button = statusItem?.button else { return }
         let effectivePhase = auditWarning ? "failed" : phase
         let symbolName: String
@@ -202,8 +208,21 @@ final class MenubarApp: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         let image = NSImage(systemSymbolName: symbolName, accessibilityDescription: label)
         image?.isTemplate = true
         button.image = image
-        button.toolTip = label
-        button.setAccessibilityLabel(label)
+        button.imagePosition = .imageLeading
+        if let taskIndicator, !taskIndicator.isEmpty {
+            button.attributedTitle = NSAttributedString(
+                string: taskIndicator,
+                attributes: [
+                    .font: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium),
+                ]
+            )
+            button.toolTip = "\(label) · Delegated:\(taskIndicator)"
+            button.setAccessibilityLabel("\(label), delegated tasks:\(taskIndicator)")
+        } else {
+            button.title = ""
+            button.toolTip = label
+            button.setAccessibilityLabel(label)
+        }
         button.setAccessibilityHelp("Open Aether Flash status and model controls")
     }
 
@@ -227,10 +246,12 @@ final class MenubarApp: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         guard let store else { return }
         let view = MenubarPopoverView(
             store: store,
+            delegatedTasks: store.delegatedTasks,
             memory: memorySampler,
             updateAvailable: updateAvailable,
             onOpenFlash: { [weak self] in self?.openDashboard() },
             onOpenModels: { [weak self] in self?.openModels() },
+            onOpenTasks: { [weak self] in self?.openTasks() },
             onLaunchPi: { [weak self] in self?.launchPiInFlash() },
             onCheckForUpdates: { [weak self] in self?.checkForUpdates() },
             onQuit: { [weak self] in self?.quitApp() },
@@ -272,6 +293,7 @@ final class MenubarApp: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     @objc private func openDashboard() { dashboard?.show() }
     @objc private func openModels() { dashboard?.showModels() }
+    @objc private func openTasks() { dashboard?.showTasks() }
 
     @objc private func launchPiInFlash() {
         dashboard?.showAgents(terminal: store?.engine?.phase == "ready")

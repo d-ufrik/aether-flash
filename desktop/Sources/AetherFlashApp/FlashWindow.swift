@@ -7,6 +7,7 @@ enum FlashPage: String, CaseIterable, Identifiable {
     case usage = "Usage"
     case models = "Models"
     case agents = "Agents"
+    case tasks = "Tasks"
     case settings = "Settings"
 
     var id: String { rawValue }
@@ -16,6 +17,7 @@ enum FlashPage: String, CaseIterable, Identifiable {
         case .usage: "chart.bar"
         case .models: "cube.box"
         case .agents: "terminal"
+        case .tasks: "checklist"
         case .settings: "gearshape"
         }
     }
@@ -159,6 +161,7 @@ final class FlashAppStore: ObservableObject {
     let client: FlashClient
     let router: RouterProcess
     let terminal = TerminalWorkspace()
+    let delegatedTasks = DelegatedTasksStore()
     var onLaunchPi: (() -> Void)?
 
     init(client: FlashClient, router: RouterProcess) {
@@ -705,6 +708,7 @@ final class FlashWindow: NSObject, NSWindowDelegate {
 
     func show() { show(page: nil) }
     func showModels() { show(page: .models) }
+    func showTasks() { show(page: .tasks) }
     func showAgents(terminal: Bool = false) {
         if terminal { store.agentsTab = .terminal }
         show(page: .agents)
@@ -732,7 +736,7 @@ final class FlashWindow: NSObject, NSWindowDelegate {
         window.setFrameAutosaveName("AetherFlashConsoleV2")
         window.delegate = self
         window.center()
-        window.contentView = NSHostingView(rootView: FlashConsoleView(store: store, terminal: store.terminal))
+        window.contentView = NSHostingView(rootView: FlashConsoleView(store: store, terminal: store.terminal, delegatedTasks: store.delegatedTasks))
         self.window = window
         store.isWindowVisible = true
         window.makeKeyAndOrderFront(nil)
@@ -750,10 +754,13 @@ final class FlashWindow: NSObject, NSWindowDelegate {
 private struct FlashConsoleView: View {
     @ObservedObject var store: FlashAppStore
     @ObservedObject var terminal: TerminalWorkspace
+    @ObservedObject var delegatedTasks: DelegatedTasksStore
     @State private var showAllModels = false
     @State private var showAllClients = false
     @State private var expandedTraceID: String?
     @State private var expandedModelID: String?
+    @State private var expandedTaskID: String?
+    @State private var taskFilter: String = "all"
     @State private var selectedVariantByFamily: [String: String] = [:]
     @State private var pendingSwitchModel: CatalogModel?
     @State private var confirmingStopModel = false
@@ -892,6 +899,14 @@ private struct FlashConsoleView: View {
                                     .fill(Color(nsColor: .systemGreen))
                                     .frame(width: 5, height: 5)
                             }
+                            if page == .tasks && !delegatedTasks.runningTasks.isEmpty {
+                                Text("\(delegatedTasks.runningTasks.count)")
+                                    .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 4.5)
+                                    .padding(.vertical, 1)
+                                    .background(Color(nsColor: .systemOrange), in: Capsule())
+                            }
                         }
                         .foregroundStyle(active ? Color.primary : Color.secondary)
                         .padding(.horizontal, 9)
@@ -1027,6 +1042,7 @@ private struct FlashConsoleView: View {
         case .overview: "Engine status, hardware readiness, and recent activity."
         case .models: "Fast DFlash2 models matched to your Mac’s chip and memory."
         case .agents: "Launch bundled Aether Pi, connect installed coding tools, or use the built-in terminal."
+        case .tasks: "Background tasks delegated to Aether Flash by external coding agents."
         case .usage: "Local request traces and measured inference throughput."
         case .settings: "Network access, visible model folder, and runtime limits."
         }
@@ -1067,9 +1083,211 @@ private struct FlashConsoleView: View {
         case .overview: overviewPage
         case .models: modelsPage
         case .agents: agentsPage
+        case .tasks: tasksPage
         case .usage: usagePage
         case .settings: settingsPage
         }
+    }
+
+    // MARK: - Tasks (Background Tasks Delegated by External Coding Agents)
+    private var tasksPage: some View {
+        let running = delegatedTasks.runningTasks
+        let completed = delegatedTasks.tasks.filter { $0.status == "completed" }
+        let filtered: [DelegatedTask] = {
+            switch taskFilter {
+            case "running": return running
+            case "completed": return completed
+            case "ended": return delegatedTasks.tasks.filter { $0.status == "failed" || $0.status == "stopped" }
+            default: return delegatedTasks.tasks
+            }
+        }()
+
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 0) {
+                metricCell(
+                    label: "Running",
+                    value: "\(running.count)",
+                    detail: running.isEmpty ? "No active workers" : Set(running.map(\.caller)).sorted().joined(separator: ", ")
+                )
+                verticalHairline
+                metricCell(label: "Completed", value: "\(completed.count)", detail: "Results saved locally")
+                verticalHairline
+                metricCell(label: "Total Tasks", value: "\(delegatedTasks.tasks.count)", detail: "~/.local/aether-flash")
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .flashTableSurface()
+
+            HStack(spacing: 8) {
+                Picker("Filter", selection: $taskFilter) {
+                    Text("All").tag("all")
+                    Text("Running").tag("running")
+                    Text("Completed").tag("completed")
+                    Text("Stopped / Failed").tag("ended")
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(maxWidth: 320)
+
+                Spacer()
+
+                if !running.isEmpty {
+                    Button("Stop All (\(running.count))", role: .destructive) {
+                        delegatedTasks.stopAllRunning()
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
+
+                Button("Refresh") { delegatedTasks.refresh() }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+            }
+
+            if filtered.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(delegatedTasks.tasks.isEmpty ? "No delegated tasks yet." : "No tasks match this filter.")
+                        .font(.system(size: 13, weight: .semibold))
+                    Text("Ask Codex, Claude Code, Hermes, OpenCode, or Cursor to delegate work to Aether Flash (e.g. “Ask Aether to generate module X” or “Tell Aether Flash to explore this directory”). Active tasks appear here and in the macOS menu bar.")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .flashTableSurface(subtle: true)
+            } else {
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(Array(filtered.enumerated()), id: \.element.id) { index, task in
+                        if index > 0 { hairline }
+                        delegatedTaskRow(task)
+                    }
+                }
+                .flashTableSurface()
+            }
+        }
+        .onAppear { delegatedTasks.refresh() }
+    }
+
+    private func delegatedTaskRow(_ task: DelegatedTask) -> some View {
+        let isExpanded = expandedTaskID == task.id
+        let dotColor: Color = switch task.status {
+        case "running", "queued": Color(nsColor: .systemOrange)
+        case "completed": Color(nsColor: .systemGreen)
+        case "failed": Color(nsColor: .systemRed)
+        default: .secondary
+        }
+
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .center, spacing: 10) {
+                Circle()
+                    .fill(dotColor)
+                    .frame(width: 8, height: 8)
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
+                        Text(task.title)
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .lineLimit(1)
+                        Text(task.caller)
+                            .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 1.5)
+                            .background(Color(nsColor: .systemOrange).opacity(0.14), in: Capsule())
+                            .foregroundStyle(Color(nsColor: .systemOrange))
+                        Text(task.status.uppercased())
+                            .font(.system(size: 9.5, weight: .medium, design: .monospaced))
+                            .foregroundStyle(dotColor)
+                        if task.readOnly {
+                            Text("READ-ONLY")
+                                .font(.system(size: 9.5, weight: .medium, design: .monospaced))
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    HStack(spacing: 10) {
+                        Text("task-\(task.id)")
+                            .font(.system(size: 10.5, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                        if let created = task.createdAt {
+                            Text(created.replacingOccurrences(of: "T", with: " ").replacingOccurrences(of: "Z", with: " UTC"))
+                                .font(.system(size: 10.5, design: .monospaced))
+                                .foregroundStyle(.tertiary)
+                        }
+                        if !task.artifactNames.isEmpty {
+                            Text("\(task.artifactNames.count) artifact\(task.artifactNames.count == 1 ? "" : "s")")
+                                .font(.system(size: 10.5, design: .monospaced))
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                Spacer(minLength: 8)
+
+                Button(isExpanded ? "Hide" : "Details") {
+                    expandedTaskID = isExpanded ? nil : task.id
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+
+                Button {
+                    delegatedTasks.openInFinder(task)
+                } label: {
+                    Image(systemName: "folder")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .help("Reveal task directory in Finder")
+
+                if task.isActive {
+                    Button("Stop", role: .destructive) {
+                        delegatedTasks.stopTask(task)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
+            }
+
+            if isExpanded {
+                hairline
+                VStack(alignment: .leading, spacing: 6) {
+                    if !task.cwd.isEmpty {
+                        detailRow("Workdir", value: task.cwd)
+                    }
+                    detailRow("Task Dir", value: task.taskDir.path)
+                    if let model = task.model, !model.isEmpty {
+                        detailRow("Model", value: model)
+                    }
+                    if let error = task.error, !error.isEmpty {
+                        detailRow("Error", value: error)
+                    }
+                    if !task.artifactNames.isEmpty {
+                        detailRow("Artifacts", value: task.artifactNames.joined(separator: ", "))
+                    }
+                    let result = task.resultText
+                    let progress = task.progressText
+                    if !result.isEmpty {
+                        Text("RESULT.MD")
+                            .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                            .padding(.top, 4)
+                        Text(String(result.prefix(1600)))
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundStyle(.primary)
+                            .textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
+                    } else if !progress.isEmpty {
+                        Text("PROGRESS.MD")
+                            .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                            .padding(.top, 4)
+                        Text(String(progress.prefix(1200)))
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                            .textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .padding(.top, 4)
+            }
+        }
+        .padding(13)
     }
 
     // MARK: - Overview (Operational Cockpit)
