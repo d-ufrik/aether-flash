@@ -2,7 +2,7 @@
 
 **Fast, zero-config local coding models on Apple Silicon — powered by Splash + DFlash2 speculative decoding.**
 
-Aether Flash is a **native macOS desktop app** and local OpenAI/Anthropic-compatible router built for developers who want frontier-class local coding models (`Qwen4-35B-A3B` with DFlash2) running at **44–255+ tok/s** on any Apple Silicon Mac (M1 or newer, 16 GB+ unified memory) — with bundled **Aether Pi** and one-command integration for **Codex**, **Claude Code**, **OpenCode**, and **Hermes**.
+Aether Flash is a **native macOS desktop app** and local OpenAI/Anthropic-compatible router built for developers who want frontier-class local coding models (`Qwen4-35B-A3B` with DFlash2) running at **41–255+ tok/s** on any Apple Silicon Mac (M1 or newer, 16 GB+ unified memory) — with bundled **Aether Pi** and built-in integration for **Antigravity (`agy`)**, **Codex**, **Claude Code**, **OpenCode**, **Cursor**, and **Hermes**.
 
 <p align="center">
   <img src="assets/flash-models.jpg" alt="Aether Flash — Models" width="340" />
@@ -82,14 +82,14 @@ Same 512-token Python CLI prompt (`todo.py` with `add`, `list`, `done`) recorded
   aether-flash aether-pi
   ```
 - **Smart Dual-Listener Networking:** Automatically manages an internal loopback port for local tools and optionally toggles a separate authenticated LAN listener (`0.0.0.0`) with zero restart.
-- **Background Agent Delegation (`aether-flash-delegate`):** Let frontier coding agents (**Codex, Claude Code, Hermes, OpenCode, Cursor, Antigravity**) offload coding, exploration, test generation, and refactoring tasks to local **Aether Pi** in the background at **\$0/token** — keeping your main agent unblocked and saving cloud quotas. Auto-installed in `~/.agents/skills/aether-flash-delegate` (and symlinked into installed agents' skill folders, with an opt-out toggle in **Settings → Agent Delegation Skill**).
+- **Background Agent Delegation (`aether-flash-delegate`):** Let frontier coding agents (**Antigravity (`agy`), Codex, Claude Code, Hermes, OpenCode, Cursor**) offload short, reachable coding, exploration, test generation, and refactoring tasks to local **Aether Pi** in the background at **\$0/token** — keeping your main agent unblocked and saving cloud quotas. Auto-installed in `~/.agents/skills/aether-flash-delegate` (and symlinked into installed agents' skill folders, with an opt-out toggle in **Settings → Agent Delegation Skill**).
 - **In-App Sparkle 2 Updates:** Signed Ed25519 updates checked automatically every hour from the menu bar.
 
 ---
 
 ## Background Agent Delegation (`aether-flash-delegate`)
 
-**Maximize your Claude Code, Codex, Cursor, Hermes, and OpenCode plans by delegating small and medium tasks to local agents.** Keep your paid frontier agent focused on architecture and complex decisions while offloading modules, unit tests, refactoring, and repo exploration to local **Aether Pi** in the background at **\$0/token**:
+**Maximize your Antigravity (`agy`), Claude Code, Codex, Cursor, Hermes, and OpenCode plans by delegating small and medium tasks to local agents.** Keep your paid frontier agent focused on architecture and complex decisions while offloading modules, unit tests, refactoring, and repo exploration to local **Aether Pi** in the background at **\$0/token**:
 
 - *"Ask Aether to generate the rate-limiter module and unit tests."*
 - *"Delegate these refactoring tasks to Aether Flash."*

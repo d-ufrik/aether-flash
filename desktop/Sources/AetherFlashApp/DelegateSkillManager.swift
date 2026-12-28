@@ -43,6 +43,7 @@ enum DelegateSkillManager {
     static let agentSkillParentDirs: [String] = [
         ".codex/skills",
         ".claude/skills",
+        ".gemini/antigravity/skills",
         ".hermes/skills",
         ".config/opencode/skills",
         ".cursor/skills",
@@ -89,7 +90,7 @@ enum DelegateSkillManager {
     }
 
     /// Symlink ~/.agents/skills/aether-flash-delegate into any existing agent skill directories
-    /// (Codex, Claude Code, Hermes, OpenCode, Cursor) so every installed agent discovers it.
+    /// (Antigravity/agy, Codex, Claude Code, Hermes, OpenCode, Cursor) so every installed agent discovers it.
     static func linkIntoInstalledAgents() {
         let fm = FileManager.default
         let home = fm.homeDirectoryForCurrentUser

@@ -568,6 +568,7 @@ final class FlashAppStore: ObservableObject {
         switch agent {
         case "pi", "aether-pi": "Aether Pi"
         case "opencode": "OpenCode"
+        case "antigravity", "agy": "Antigravity (agy)"
         default: agent.capitalized
         }
     }
@@ -700,9 +701,14 @@ final class FlashAppStore: ObservableObject {
             .split(separator: ":").map(String.init)
             + ["/opt/homebrew/bin", "/usr/local/bin", "\(NSHomeDirectory())/.local/bin"]
         var result: [String: Bool] = ["pi": true] // Pi is bundled
-        for agent in ["codex", "claude", "opencode", "hermes"] {
-            let found = searchPaths.contains { dir in
+        for agent in ["codex", "claude", "opencode", "hermes", "agy"] {
+            var found = searchPaths.contains { dir in
                 FileManager.default.isExecutableFile(atPath: "\(dir)/\(agent)")
+            }
+            if !found && agent == "agy" {
+                let home = NSHomeDirectory()
+                found = FileManager.default.fileExists(atPath: "\(home)/.gemini/antigravity")
+                    || FileManager.default.fileExists(atPath: "/Applications/Antigravity.app")
             }
             result[agent] = found
         }
@@ -2060,6 +2066,39 @@ private struct FlashConsoleView: View {
                     .padding(.vertical, 5)
                     .overlay(alignment: .bottom) { hairline }
                 }
+
+                // Antigravity (agy) integrates via the bundled aether-flash-delegate skill
+                let agyInstalled = store.installedExternalAgents["agy"] == true
+                HStack(spacing: 10) {
+                    Text("Antigravity")
+                        .font(.system(size: 13, weight: .medium))
+                        .frame(width: 82, alignment: .leading)
+                    pill(agyInstalled ? "Installed" : "Not installed", tint: agyInstalled ? Color(nsColor: .systemGreen) : .secondary)
+                    Text("agy · delegate skill")
+                        .font(.system(size: 11.5, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                    Spacer()
+                    pill(
+                        store.delegateSkillInstalled ? "Skill Ready" : "Skill Missing",
+                        tint: store.delegateSkillInstalled ? Color(nsColor: .systemGreen) : Color(nsColor: .systemOrange)
+                    )
+                    if !store.delegateSkillInstalled {
+                        Button("Install Skill") {
+                            store.setAutoInstallDelegateSkill(true)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    } else {
+                        Button("Tasks") {
+                            store.page = .tasks
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .help("View background tasks delegated from Antigravity (agy) and other agents")
+                    }
+                }
+                .padding(.vertical, 5)
             }
             .padding(14)
             .flashSurface()
