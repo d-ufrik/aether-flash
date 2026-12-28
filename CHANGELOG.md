@@ -2,6 +2,16 @@
 
 All notable changes to **Aether Flash** are documented in this file.
 
+## [0.6.17] — 2026-12-28
+- **First-run Qwen4 Ora onboarding dialog:** Prompts new users on first launch (when no local models are installed yet) to download our top-tested **Qwen4-35B-A3B Ora** model matched to their Mac (`Ora-3.5bpw` on 24 GB+, `Ora-2.6bpw` on 16 GB) in one click.
+- **Tasks moved into Agents (`Agents → Tasks`) with orange running-count badge:** Streamlined top navigation back to 5 tabs (`Overview`, `Usage`, `Models`, `Agents`, `Settings`) while keeping the orange running-task count badge on both `Agents` and `Tasks`, plus a new **Example Prompts to Delegate** table with 1-click Copy buttons.
+- **Antigravity (`agy`) first-class support:** Added `Antigravity (agy)` detection and status row in **Agents → Tools** and auto-symlinked `aether-flash-delegate` into `~/.gemini/antigravity/skills`.
+- **Upgraded `aether-flash-delegate` skill with automatic version upgrades:**
+  - File-first task definitions (`task.md`) + mandatory Definition of Done (`dod.md`) via `init_task.py` and short CLI bootstrap pointer (never passing huge prompts on the CLI).
+  - Hard concurrency cap mirroring Aether Flash's configured `default_max_concurrent_requests` (`check_flash.py`, `delegate_task.py`, `resume_task.py` exit `4` when full).
+  - Anti-babysitting parallel-work rules in `SKILL.md`, standardized `completion.json` subagent outcome envelope (`COMPLETED | FAILED | CRASHED | TIMED_OUT | STOPPED`), and `$0` LLM-token `wait_task.py`.
+  - Automatic `.skill-version` upgrade on launch in `DelegateSkillManager` so existing users upgrading via Sparkle 2 automatically receive updated skill files (while honoring the Settings opt-out toggle).
+
 ## [0.6.16] — 2026-12-27
 - **Header layout polish:** Stacked the version label (`8.5pt` mono) directly under `Aether Flash` and locked all 6 navigation tab labels (`Overview`, `Usage`, `Models`, `Agents`, `Tasks`, `Settings`) to full width so section names never truncate.
 

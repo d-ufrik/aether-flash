@@ -49,13 +49,35 @@ enum DelegateSkillManager {
         ".cursor/skills",
     ]
 
-    /// Called on app launch: installs the skill if missing and the user has not opted out.
+    static var versionFileURL: URL {
+        installDir.appendingPathComponent(".skill-version")
+    }
+
+    static var bundledAppVersion: String {
+        (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String)?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? "0.0.0"
+    }
+
+    static var installedSkillVersion: String? {
+        try? String(contentsOf: versionFileURL, encoding: .utf8)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    static var needsUpgrade: Bool {
+        guard isInstalled else { return true }
+        guard bundledSourceDir() != nil else { return false }
+        let current = installedSkillVersion
+        return current == nil || current != bundledAppVersion
+    }
+
+    /// Called on app launch: installs or upgrades the skill when bundled version changes,
+    /// unless the user has opted out in Settings.
     static func ensureInstalledIfEnabled() {
         guard autoInstallEnabled else { return }
-        if !isInstalled {
+        if needsUpgrade {
             do {
                 try install()
-                NSLog("DelegateSkillManager: installed aether-flash-delegate into %@", installDir.path)
+                NSLog("DelegateSkillManager: installed/upgraded aether-flash-delegate (%@) into %@", bundledAppVersion, installDir.path)
             } catch {
                 NSLog("DelegateSkillManager: auto-install skipped/failed: %@", error.localizedDescription)
             }
@@ -79,6 +101,7 @@ enum DelegateSkillManager {
             try fm.removeItem(at: installDir)
         }
         try fm.copyItem(at: src, to: installDir)
+        try? (bundledAppVersion + "\n").write(to: versionFileURL, atomically: true, encoding: .utf8)
 
         let scriptsDir = installDir.appendingPathComponent("scripts", isDirectory: true)
         if let items = try? fm.contentsOfDirectory(at: scriptsDir, includingPropertiesForKeys: nil) {
