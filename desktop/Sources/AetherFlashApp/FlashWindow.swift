@@ -196,7 +196,8 @@ final class FlashAppStore: ObservableObject {
 
     private func maybePromptFirstRunDownload() {
         guard !firstRunChecked else { return }
-        guard !catalog.isEmpty else { return }
+        // Wait until both catalog and settings are loaded so hasModelFeed is accurate.
+        guard !catalog.isEmpty, settings != nil else { return }
         firstRunChecked = true
         guard !hasSeenFirstRunOnboarding else { return }
         // Only show on first run when no model is installed and no download is already running.
@@ -316,7 +317,6 @@ final class FlashAppStore: ObservableObject {
                 catalog = cat.models
                 enginePackages = pkg
                 if let rec { recommendation = rec }
-                maybePromptFirstRunDownload()
             }
 
             if isWindowVisible && (page == .overview || page == .usage || forceAll) {
@@ -355,6 +355,8 @@ final class FlashAppStore: ObservableObject {
                     }
                 }
             }
+
+            maybePromptFirstRunDownload()
 
             if showingRefreshError {
                 notice = nil
