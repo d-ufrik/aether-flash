@@ -1223,7 +1223,7 @@ private struct FlashConsoleView: View {
                 VStack(alignment: .leading, spacing: 6) {
                     Text(delegatedTasks.tasks.isEmpty ? "No delegated tasks yet." : "No tasks match this filter.")
                         .font(.system(size: 13, weight: .semibold))
-                    Text("Ask Codex, Claude Code, Hermes, OpenCode, or Cursor to delegate work to Aether Flash (e.g. “Ask Aether to generate module X” or “Tell Aether Flash to explore this directory”). Active tasks appear here and in the macOS menu bar.")
+                    Text("Start a model in Aether Flash, then ask Antigravity (agy), Claude Code, Codex, Cursor, Hermes, or OpenCode to delegate a short, reachable task using any prompt below. Active tasks appear here and in the macOS menu bar.")
                         .font(.system(size: 11.5))
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -1240,8 +1240,63 @@ private struct FlashConsoleView: View {
                 }
                 .flashTableSurface()
             }
+
+            delegationExamplePromptsSection
         }
         .onAppear { delegatedTasks.refresh() }
+    }
+
+    private var delegationExamplePromptsSection: some View {
+        let examples: [(tag: String, prompt: String)] = [
+            ("Generate", "Ask Aether Flash to generate the rate-limiter module in src/rate_limiter.rs with unit tests."),
+            ("Explore", "Tell Aether Flash to explore src/auth/ in read-only mode and map every endpoint and middleware."),
+            ("Tests", "Delegate writing unit tests for parser.ts and validator.ts to Aether Flash while we work on the API."),
+            ("Refactor", "Run this on Aether Flash: refactor the retry helper in client.py to use exponential backoff and verify tests pass."),
+            ("Status", "Check my Aether Flash tasks and summarize what finished."),
+            ("Stop", "Stop all running Aether Flash tasks."),
+        ]
+
+        return VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 8) {
+                Text("Example Prompts to Delegate")
+                    .font(.system(size: 12, weight: .semibold))
+                Spacer()
+                Text("Say these in Antigravity (agy), Claude Code, Codex, Cursor, Hermes, or OpenCode")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 9)
+
+            ForEach(Array(examples.enumerated()), id: \.offset) { _, ex in
+                hairline
+                HStack(spacing: 10) {
+                    Text(ex.tag.uppercased())
+                        .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(Color(nsColor: .systemOrange))
+                        .frame(width: 62, alignment: .leading)
+                    Text("“\(ex.prompt)”")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.primary)
+                        .lineLimit(2)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Button {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(ex.prompt, forType: .string)
+                        store.showNotice(.info, "Copied example prompt to clipboard.", autoDismiss: true)
+                    } label: {
+                        Label("Copy", systemImage: "doc.on.doc")
+                            .font(.system(size: 11))
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 7)
+            }
+        }
+        .flashTableSurface(subtle: true)
     }
 
     private func delegatedTaskRow(_ task: DelegatedTask) -> some View {

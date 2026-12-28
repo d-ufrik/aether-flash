@@ -89,13 +89,27 @@ Same 512-token Python CLI prompt (`todo.py` with `add`, `list`, `done`) recorded
 
 ## Background Agent Delegation (`aether-flash-delegate`)
 
-**Maximize your Antigravity (`agy`), Claude Code, Codex, Cursor, Hermes, and OpenCode plans by delegating small and medium tasks to local agents.** Keep your paid frontier agent focused on architecture and complex decisions while offloading modules, unit tests, refactoring, and repo exploration to local **Aether Pi** in the background at **\$0/token**:
+**Maximize your Antigravity (`agy`), Claude Code, Codex, Cursor, Hermes, and OpenCode plans by delegating small and medium tasks to local agents.** Keep your paid frontier agent focused on architecture and complex decisions while offloading modules, unit tests, refactoring, and repo exploration to local **Aether Pi** in the background at **\$0/token**.
 
-- *"Ask Aether to generate the rate-limiter module and unit tests."*
-- *"Delegate these refactoring tasks to Aether Flash."*
-- *"Tell Aether Flash to explore `src/auth/` in read-only mode and map every endpoint."*
+### How to make it work (3 steps)
+1. **Start a model in Aether Flash** (`Models → Run Model`). On launch, Aether Flash automatically installs `aether-flash-delegate` into `~/.agents/skills/` and links it into your installed agents (`Antigravity`, `Codex`, `Claude Code`, `Hermes`, `OpenCode`, `Cursor`).
+2. **Open your main coding agent** (Antigravity / `agy`, Claude Code, Codex, Cursor, Hermes, or OpenCode) in your project.
+3. **Ask in plain English** to delegate a short, reachable task — your main agent automatically writes `task.md` + `dod.md` (Definition of Done), launches local Aether Pi in the background without exceeding your Mac's concurrency slots, and keeps working unblocked while you watch live progress in the menu bar (`⚡ 1`).
 
-### How it works
+### Example prompts you can use right away
+
+| What you want | Say this in your main coding agent |
+|---|---|
+| **Generate a module** | *"Ask Aether Flash to generate the rate-limiter module in `src/rate_limiter.rs` with unit tests."* |
+| **Explore / audit a folder** | *"Tell Aether Flash to explore `src/auth/` in read-only mode and map every endpoint and middleware."* |
+| **Offload unit tests** | *"Delegate writing unit tests for `parser.ts` and `validator.ts` to Aether Flash while we work on the API design."* |
+| **Targeted refactor** | *"Run this on Aether Flash: refactor the retry helper in `client.py` to use exponential backoff and verify tests pass."* |
+| **Check progress / results** | *"Check my Aether Flash tasks and summarize what finished."* |
+| **Stop background tasks** | *"Stop all running Aether Flash tasks."* |
+
+> **Best practice:** Delegate **short, reachable slices** (1–5 files, one module, one test suite, or one audit) rather than an entire multi-milestone project in one pass. Have your main agent verify the completed slice against `dod.md`, then delegate the next one.
+
+### Under the hood
 1. **Zero-setup installation:** Aether Flash automatically installs `skills/aether-flash-delegate/` into `~/.agents/skills/aether-flash-delegate` on launch and links it into any installed agent skill directories (`~/.gemini/antigravity/skills`, `~/.codex/skills`, `~/.claude/skills`, `~/.hermes/skills`, `~/.config/opencode/skills`, `~/.cursor/skills`). Opt out anytime in **Settings → Agent Delegation Skill**.
 2. **File-first task workspaces (`task.md` + `dod.md`):** Every delegated task gets an isolated directory at `~/.local/aether-flash/task-<id>/` with `meta.json`, full specification in `task.md`, an explicit stop-criteria checklist in `dod.md`, live `progress.md`, final `result.md`, `artifacts/`, `stdout.log`, `stderr.log`, and an isolated `session/` — with a hard concurrency guard that never exceeds Aether Flash's configured `max_concurrent_requests`.
 3. **Delegation-aware UI & full control:** Watch active background tasks right in the macOS menu bar (`⚡ 1` .. `⚡ 9+`), see which frontier agent delegated them when clicked, and inspect live RAM, 24h tokens, and `tok/s` — or open the dedicated **Tasks** tab / use the 9 stdlib-only scripts (`check_flash.py`, `init_task.py`, `delegate_task.py`, `list_tasks.py`, `task_status.py`, `read_task.py`, `resume_task.py`, `stop_task.py`, `clean_tasks.py`).
