@@ -7,7 +7,6 @@ enum FlashPage: String, CaseIterable, Identifiable {
     case usage = "Usage"
     case models = "Models"
     case agents = "Agents"
-    case tasks = "Tasks"
     case settings = "Settings"
 
     var id: String { rawValue }
@@ -17,19 +16,20 @@ enum FlashPage: String, CaseIterable, Identifiable {
         case .usage: "chart.bar"
         case .models: "cube.box"
         case .agents: "terminal"
-        case .tasks: "checklist"
         case .settings: "gearshape"
         }
     }
 }
 
 enum AgentsSubtab: String, CaseIterable, Identifiable {
+    case tasks = "Tasks"
     case tools = "Tools"
     case terminal = "Terminal"
 
     var id: String { rawValue }
     var symbol: String {
         switch self {
+        case .tasks: "checklist"
         case .tools: "cpu"
         case .terminal: "terminal"
         }
@@ -48,7 +48,7 @@ struct BannerNotice: Equatable {
 @MainActor
 final class FlashAppStore: ObservableObject {
     @Published var page: FlashPage = .overview
-    @Published var agentsTab: AgentsSubtab = .tools
+    @Published var agentsTab: AgentsSubtab = .tasks
     @Published var isWindowVisible = false
 
     @Published var health: FlashHealth?
@@ -767,7 +767,10 @@ final class FlashWindow: NSObject, NSWindowDelegate {
 
     func show() { show(page: nil) }
     func showModels() { show(page: .models) }
-    func showTasks() { show(page: .tasks) }
+    func showTasks() {
+        store.agentsTab = .tasks
+        show(page: .agents)
+    }
     func showAgents(terminal: Bool = false) {
         if terminal { store.agentsTab = .terminal }
         show(page: .agents)
@@ -969,18 +972,18 @@ private struct FlashConsoleView: View {
                                 .font(.system(size: 11, weight: active ? .semibold : .regular))
                                 .lineLimit(1)
                                 .fixedSize(horizontal: true, vertical: false)
-                            if page == .agents && terminal.hasRunningSessions {
+                            if page == .agents && !delegatedTasks.runningTasks.isEmpty {
+                                let count = delegatedTasks.runningTasks.count
+                                Text(count > 9 ? "9+" : "\(count)")
+                                    .font(.system(size: 9, weight: .bold, design: .monospaced))
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 4.5)
+                                    .padding(.vertical, 1)
+                                    .background(Color(nsColor: .systemOrange), in: Capsule())
+                            } else if page == .agents && terminal.hasRunningSessions {
                                 Circle()
                                     .fill(Color(nsColor: .systemGreen))
                                     .frame(width: 5, height: 5)
-                            }
-                            if page == .tasks && !delegatedTasks.runningTasks.isEmpty {
-                                Text("\(delegatedTasks.runningTasks.count)")
-                                    .font(.system(size: 9, weight: .bold, design: .monospaced))
-                                    .foregroundStyle(.white)
-                                    .padding(.horizontal, 4)
-                                    .padding(.vertical, 1)
-                                    .background(Color(nsColor: .systemOrange), in: Capsule())
                             }
                         }
                         .foregroundStyle(active ? Color.primary : Color.secondary)
@@ -1044,6 +1047,15 @@ private struct FlashConsoleView: View {
                             .font(.system(size: 11, weight: .medium))
                         Text(tab.rawValue)
                             .font(.system(size: 11.5, weight: active ? .semibold : .regular))
+                        if tab == .tasks && !delegatedTasks.runningTasks.isEmpty {
+                            let count = delegatedTasks.runningTasks.count
+                            Text(count > 9 ? "9+" : "\(count)")
+                                .font(.system(size: 9, weight: .bold, design: .monospaced))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 4.5)
+                                .padding(.vertical, 1)
+                                .background(Color(nsColor: .systemOrange), in: Capsule())
+                        }
                         if tab == .terminal && terminal.hasRunningSessions {
                             Circle()
                                 .fill(Color(nsColor: .systemGreen))
@@ -1117,8 +1129,10 @@ private struct FlashConsoleView: View {
         switch store.page {
         case .overview: "Engine status, hardware readiness, and recent activity."
         case .models: "Fast DFlash2 models matched to your Mac’s chip and memory."
-        case .agents: "Launch bundled Aether Pi, connect installed coding tools, or use the built-in terminal."
-        case .tasks: "Background tasks delegated to Aether Flash by external coding agents."
+        case .agents:
+            store.agentsTab == .tasks
+                ? "Background tasks delegated to Aether Flash by external coding agents."
+                : "Launch bundled Aether Pi, connect installed coding tools, or use the built-in terminal."
         case .usage: "Local request traces and measured inference throughput."
         case .settings: "Network access, visible model folder, and runtime limits."
         }
@@ -1158,8 +1172,12 @@ private struct FlashConsoleView: View {
         switch store.page {
         case .overview: overviewPage
         case .models: modelsPage
-        case .agents: agentsPage
-        case .tasks: tasksPage
+        case .agents:
+            if store.agentsTab == .tasks {
+                tasksPage
+            } else {
+                agentsPage
+            }
         case .usage: usagePage
         case .settings: settingsPage
         }
@@ -2146,7 +2164,7 @@ private struct FlashConsoleView: View {
                         .controlSize(.small)
                     } else {
                         Button("Tasks") {
-                            store.page = .tasks
+                            store.agentsTab = .tasks
                         }
                         .buttonStyle(.bordered)
                         .controlSize(.small)
