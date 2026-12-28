@@ -40,14 +40,26 @@ enum DelegateSkillManager {
         return FileManager.default.fileExists(atPath: skill) ? candidate : nil
     }
 
+    static let agentSkillParentDirs: [String] = [
+        ".codex/skills",
+        ".claude/skills",
+        ".hermes/skills",
+        ".config/opencode/skills",
+        ".cursor/skills",
+    ]
+
     /// Called on app launch: installs the skill if missing and the user has not opted out.
     static func ensureInstalledIfEnabled() {
-        guard autoInstallEnabled, !isInstalled else { return }
-        do {
-            try install()
-            NSLog("DelegateSkillManager: installed aether-flash-delegate into %@", installDir.path)
-        } catch {
-            NSLog("DelegateSkillManager: auto-install skipped/failed: %@", error.localizedDescription)
+        guard autoInstallEnabled else { return }
+        if !isInstalled {
+            do {
+                try install()
+                NSLog("DelegateSkillManager: installed aether-flash-delegate into %@", installDir.path)
+            } catch {
+                NSLog("DelegateSkillManager: auto-install skipped/failed: %@", error.localizedDescription)
+            }
+        } else {
+            linkIntoInstalledAgents()
         }
     }
 
@@ -72,6 +84,22 @@ enum DelegateSkillManager {
             for item in items where item.pathExtension == "py" {
                 try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: item.path)
             }
+        }
+        linkIntoInstalledAgents()
+    }
+
+    /// Symlink ~/.agents/skills/aether-flash-delegate into any existing agent skill directories
+    /// (Codex, Claude Code, Hermes, OpenCode, Cursor) so every installed agent discovers it.
+    static func linkIntoInstalledAgents() {
+        let fm = FileManager.default
+        let home = fm.homeDirectoryForCurrentUser
+        for rel in agentSkillParentDirs {
+            let parent = home.appendingPathComponent(rel, isDirectory: true)
+            var isDir: ObjCBool = false
+            guard fm.fileExists(atPath: parent.path, isDirectory: &isDir), isDir.boolValue else { continue }
+            let linkURL = parent.appendingPathComponent("aether-flash-delegate")
+            if fm.fileExists(atPath: linkURL.path) { continue }
+            try? fm.createSymbolicLink(at: linkURL, withDestinationURL: installDir)
         }
     }
 }

@@ -82,7 +82,23 @@ Same 512-token Python CLI prompt (`todo.py` with `add`, `list`, `done`) recorded
   aether-flash aether-pi
   ```
 - **Smart Dual-Listener Networking:** Automatically manages an internal loopback port for local tools and optionally toggles a separate authenticated LAN listener (`0.0.0.0`) with zero restart.
-- **In-App Sparkle 2 Updates:** Signed Ed25519 updates directly from the menu bar.
+- **Background Agent Delegation (`aether-flash-delegate`):** Let frontier coding agents (**Codex, Claude Code, Hermes, OpenCode, Cursor, Antigravity**) offload coding, exploration, test generation, and refactoring tasks to local **Aether Pi** in the background at **\$0/token** — keeping your main agent unblocked and saving cloud quotas. Auto-installed in `~/.agents/skills/aether-flash-delegate` (and symlinked into installed agents' skill folders, with an opt-out toggle in **Settings → Agent Delegation Skill**).
+- **In-App Sparkle 2 Updates:** Signed Ed25519 updates checked automatically every hour from the menu bar.
+
+---
+
+## Background Agent Delegation (`aether-flash-delegate`)
+
+Turn your Mac into a **background worker pool** for your primary coding agents. Instead of burning cloud tokens or blocking your main session on repetitive work, simply ask **Codex, Claude Code, Hermes, OpenCode, or Antigravity**:
+
+- *"Ask Aether to generate the rate-limiter module and unit tests."*
+- *"Delegate these refactoring tasks to Aether Flash."*
+- *"Tell Aether Flash to explore `src/auth/` in read-only mode and map every endpoint."*
+
+### How it works
+1. **Zero-setup installation:** Aether Flash automatically installs `skills/aether-flash-delegate/` into `~/.agents/skills/aether-flash-delegate` on launch and links it into any installed agent skill directories (`~/.codex/skills`, `~/.claude/skills`, `~/.hermes/skills`, `~/.config/opencode/skills`, `~/.cursor/skills`). You can opt out anytime in **Settings → Agent Delegation Skill**.
+2. **Structured task workspaces:** Every delegated task gets an isolated directory at `~/.local/aether-flash/task-<id>/` containing `meta.json`, `prompt.md`, live `progress.md`, final `result.md`, `artifacts/`, `stdout.log`, `stderr.log`, and an isolated `session/` (helper-mode documentation rules apply **only** to delegated runs, never to interactive Aether Pi sessions).
+3. **Full lifecycle control from any agent:** 7 stdlib-only helper scripts (`check_flash.py`, `delegate_task.py`, `list_tasks.py`, `task_status.py`, `read_task.py`, `stop_task.py`, `clean_tasks.py`) let the calling agent launch detached background tasks (including `--read-only` exploration mode), check live progress, review `result.md` + `artifacts/`, or stop all tasks it spawned at any time.
 
 ---
 
