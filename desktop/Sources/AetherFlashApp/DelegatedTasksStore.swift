@@ -54,9 +54,16 @@ final class DelegatedTasksStore: ObservableObject {
         tasks.filter(\.isActive)
     }
 
-    /// Compact menu bar indicator: ONLY the running task count and calling coding agent(s).
+    /// Ultra-compact menu bar badge: ONLY the count (1..9, or 9+ if >9).
     /// Returns nil when no delegated tasks are currently active.
-    var menuBarIndicator: String? {
+    var menuBarCountBadge: String? {
+        let count = runningTasks.count
+        guard count > 0 else { return nil }
+        return count > 9 ? " 9+" : " \(count)"
+    }
+
+    /// Detailed summary shown when the menu bar icon is clicked (count + calling coding agent(s)).
+    var popoverTaskSummary: String? {
         let active = runningTasks
         guard !active.isEmpty else { return nil }
         var seen: [String] = []
@@ -68,7 +75,8 @@ final class DelegatedTasksStore: ObservableObject {
             }
         }
         let callers = seen.prefix(2).joined(separator: ", ") + (seen.count > 2 ? " +\(seen.count - 2)" : "")
-        return " \(active.count) · \(callers)"
+        let countLabel = active.count > 9 ? "9+" : "\(active.count)"
+        return "\(countLabel) · \(callers)"
     }
 
     func startPolling() {

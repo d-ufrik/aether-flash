@@ -96,7 +96,8 @@ final class MenubarApp: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                 self?.updateIcon(
                     phase: engine?.phase ?? "stopped",
                     auditWarning: auditWarning,
-                    taskIndicator: appStore.delegatedTasks.menuBarIndicator
+                    taskBadge: appStore.delegatedTasks.menuBarCountBadge,
+                    taskSummary: appStore.delegatedTasks.popoverTaskSummary
                 )
             }
             .store(in: &cancellables)
@@ -188,7 +189,7 @@ final class MenubarApp: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         NSApp.mainMenu = mainMenu
     }
 
-    private func updateIcon(phase: String, auditWarning: Bool, taskIndicator: String? = nil) {
+    private func updateIcon(phase: String, auditWarning: Bool, taskBadge: String? = nil, taskSummary: String? = nil) {
         guard let button = statusItem?.button else { return }
         let effectivePhase = auditWarning ? "failed" : phase
         let symbolName: String
@@ -214,15 +215,16 @@ final class MenubarApp: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         image?.isTemplate = true
         button.image = image
         button.imagePosition = .imageLeading
-        if let taskIndicator, !taskIndicator.isEmpty {
+        if let taskBadge, !taskBadge.isEmpty {
             button.attributedTitle = NSAttributedString(
-                string: taskIndicator,
+                string: taskBadge,
                 attributes: [
                     .font: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium),
                 ]
             )
-            button.toolTip = "\(label) · Delegated:\(taskIndicator)"
-            button.setAccessibilityLabel("\(label), delegated tasks:\(taskIndicator)")
+            let detail = taskSummary ?? taskBadge.trimmingCharacters(in: .whitespaces)
+            button.toolTip = "\(label) · Delegated: \(detail)"
+            button.setAccessibilityLabel("\(label), delegated tasks: \(detail)")
         } else {
             button.title = ""
             button.toolTip = label

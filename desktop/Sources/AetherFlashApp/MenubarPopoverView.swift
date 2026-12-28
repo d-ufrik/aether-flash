@@ -193,9 +193,9 @@ struct MenubarPopoverView: View {
                     onLaunchPi()
                 }
 
-                if let indicator = delegatedTasks.menuBarIndicator {
+                if let summary = delegatedTasks.popoverTaskSummary {
                     menuActionRow(
-                        title: "Delegated Tasks:\(indicator)",
+                        title: "Delegated Tasks: \(summary)",
                         symbol: "checklist",
                         shortcut: nil,
                         badgeDot: true

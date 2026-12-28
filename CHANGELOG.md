@@ -2,6 +2,9 @@
 
 All notable changes to **Aether Flash** are documented in this file.
 
+## [0.6.15] — 2026-12-27
+- **Compact menu bar task count:** Shortened the menu bar badge beside the ⚡ icon to show only the active task count (`1`–`9`, or `9+` when > 9), showing the calling coding agent name(s) only when the menu bar icon is clicked.
+
 ## [0.6.14] — 2026-12-27
 - **Explicit Dock icon loading:** Set `NSApp.applicationIconImage` from the bundled `AppIcon.icns` and refreshed `NSApp.dockTile` on launch so the macOS Dock and `⌘Tab` switcher always show the `.dmg` lightning-bolt icon.
 
