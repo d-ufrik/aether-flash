@@ -55,7 +55,7 @@ def run_resume_worker(task_dir: Path, resume_prompt: str, timeout_sec: int) -> i
         str(helper_rules),
     ]
     if read_only:
-        cmd.extend(["--tools", "read,grep,find,ls"])
+        cmd.extend(["--tools", "read,grep,find,ls,write"])
     cmd.extend(["--", resume_prompt])
 
     stdout_path = task_dir / "stdout.log"

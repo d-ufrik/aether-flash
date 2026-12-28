@@ -139,7 +139,7 @@ def run_worker_mode(task_dir: Path, timeout_sec: int) -> int:
         str(helper_rules),
     ]
     if read_only:
-        cmd.extend(["--tools", "read,grep,find,ls"])
+        cmd.extend(["--tools", "read,grep,find,ls,write"])
     cmd.extend(["--", cli_prompt])
 
     stdout_path = task_dir / "stdout.log"
