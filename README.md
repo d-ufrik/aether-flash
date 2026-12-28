@@ -12,6 +12,15 @@ Aether Flash is a **native macOS desktop app** and local OpenAI/Anthropic-compat
 
 ---
 
+## Two Ways to Use Aether Flash
+
+| Mode | Best for | How it works |
+|---|---|---|
+| **1. Standalone Local Coding Agent** | 100% local, offline, zero-subscription coding | Run the bundled **Aether Pi** directly inside Aether Flash's built-in terminal — or point **Codex, Claude Code, OpenCode, or Hermes** straight at Flash's shared local inference engine (`aether-flash codex`, `aether-flash claude`, etc.) at **\$0/token**. |
+| **2. Background Support Teammate for Frontier Agents** | Stretching your paid cloud quotas | Keep **Antigravity (`agy`), Claude Code, Codex, Cursor, Hermes, or OpenCode** focused on architecture and hard decisions while delegating small & medium tasks (modules, unit tests, refactors, repo exploration) to local Aether Flash in the background at **\$0/token**. |
+
+---
+
 ## Download & Install
 
 > Requires an **Apple Silicon Mac** (M1 or newer, **16 GB+ unified memory**) running **macOS 26.4+**.
