@@ -859,41 +859,44 @@ private struct FlashConsoleView: View {
 
     // MARK: - Single-row native titlebar header (traffic lights inline, zero dead strip)
     private var unifiedHeader: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 8) {
             // Clearance for macOS traffic-light buttons on the same row
             Spacer().frame(width: 72)
 
-            HStack(spacing: 6) {
+            HStack(spacing: 7) {
                 Image(nsImage: NSApp.applicationIconImage)
-                    .resizable().frame(width: 18, height: 18)
-                    .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
-                Text("Aether Flash")
-                    .font(.system(size: 12.5, weight: .semibold))
-                    .lineLimit(1)
-                if let version = store.displayVersion {
-                    Text("v\(version)")
-                        .font(.system(size: 10, weight: .medium, design: .monospaced))
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 1.5)
-                        .background(Capsule().fill(Color.primary.opacity(0.07)))
-                        .help("Aether Flash \(version)")
+                    .resizable().frame(width: 20, height: 20)
+                    .clipShape(RoundedRectangle(cornerRadius: 4.5, style: .continuous))
+                VStack(alignment: .leading, spacing: 0) {
+                    Text("Aether Flash")
+                        .font(.system(size: 12, weight: .semibold))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                    if let version = store.displayVersion {
+                        Text("v\(version)")
+                            .font(.system(size: 8.5, weight: .medium, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                            .help("Aether Flash \(version)")
+                    }
                 }
             }
 
-            Spacer(minLength: 6)
+            Spacer(minLength: 4)
 
-            // Compact cohesive segmented navigation tray
+            // Compact cohesive segmented navigation tray (all labels always fully visible)
             HStack(spacing: 1) {
                 ForEach(FlashPage.allCases) { page in
                     let active = store.page == page
                     Button { store.page = page } label: {
-                        HStack(spacing: 5) {
+                        HStack(spacing: 4) {
                             Image(systemName: page.symbol)
-                                .font(.system(size: 11, weight: .medium))
+                                .font(.system(size: 10.5, weight: .medium))
                             Text(page.rawValue)
-                                .font(.system(size: 11.5, weight: active ? .semibold : .regular))
+                                .font(.system(size: 11, weight: active ? .semibold : .regular))
                                 .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
                             if page == .agents && terminal.hasRunningSessions {
                                 Circle()
                                     .fill(Color(nsColor: .systemGreen))
@@ -901,15 +904,15 @@ private struct FlashConsoleView: View {
                             }
                             if page == .tasks && !delegatedTasks.runningTasks.isEmpty {
                                 Text("\(delegatedTasks.runningTasks.count)")
-                                    .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                                    .font(.system(size: 9, weight: .bold, design: .monospaced))
                                     .foregroundStyle(.white)
-                                    .padding(.horizontal, 4.5)
+                                    .padding(.horizontal, 4)
                                     .padding(.vertical, 1)
                                     .background(Color(nsColor: .systemOrange), in: Capsule())
                             }
                         }
                         .foregroundStyle(active ? Color.primary : Color.secondary)
-                        .padding(.horizontal, 9)
+                        .padding(.horizontal, 7.5)
                         .padding(.vertical, 4.5)
                         .background(
                             active
@@ -922,11 +925,12 @@ private struct FlashConsoleView: View {
                     .buttonStyle(.plain)
                 }
             }
+            .fixedSize(horizontal: true, vertical: false)
             .padding(2)
             .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color(nsColor: .separatorColor).opacity(0.45), lineWidth: 1))
 
-            Spacer(minLength: 6)
+            Spacer(minLength: 4)
 
             HStack(spacing: 5) {
                 Circle().fill(statusColor).frame(width: 7, height: 7)
