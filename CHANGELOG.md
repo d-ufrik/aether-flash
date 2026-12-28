@@ -2,6 +2,9 @@
 
 All notable changes to **Aether Flash** are documented in this file.
 
+## [0.6.18] — 2026-12-28
+- **Consistent centered `Agents` sub-navigation bar:** Moved `Tasks | Tools | Terminal` into a persistent, centered bar directly beneath the main header across all three `Agents` views (no longer jumping or crowding the `Terminal` toolbar), and added comfortable top spacing above the `Agents` heading.
+
 ## [0.6.17] — 2026-12-28
 - **First-run Qwen4 Ora onboarding dialog:** Prompts new users on first launch (when no local models are installed yet) to download our top-tested **Qwen4-35B-A3B Ora** model matched to their Mac (`Ora-3.5bpw` on 24 GB+, `Ora-2.6bpw` on 16 GB) in one click.
 - **Tasks moved into Agents (`Agents → Tasks`) with orange running-count badge:** Streamlined top navigation back to 5 tabs (`Overview`, `Usage`, `Models`, `Agents`, `Settings`) while keeping the orange running-task count badge on both `Agents` and `Tasks`, plus a new **Example Prompts to Delegate** table with 1-click Copy buttons.
