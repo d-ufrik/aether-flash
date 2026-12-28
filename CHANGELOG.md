@@ -2,6 +2,9 @@
 
 All notable changes to **Aether Flash** are documented in this file.
 
+## [0.6.11] — 2026-12-27
+- **Replaced floating KPI & model cards with flat hairline-divided tables:** Replaced rounded floating cards across **Overview**, **Usage**, and **Models** with crisp, hairline-bordered table strips and joined rows using the same colors and separator borders.
+
 ## [0.6.10] — 2026-12-27
 - **Activated live Sparkle 2 auto-updates with 1-hour check interval:** Configured `SUScheduledCheckInterval = 3600` (1 hour) in `Info.plist` and `FlashSparkleManager.swift`, and published the signed `appcast.xml` + DMG feed to `https://flash-models.deivid.ws/app/macos/appcast.xml`.
 

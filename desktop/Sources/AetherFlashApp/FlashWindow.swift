@@ -1122,45 +1122,58 @@ private struct FlashConsoleView: View {
             .padding(14)
             .flashSurface()
 
-            // Clickable 24h KPI strip -> jumps to Usage
-            HStack(spacing: 10) {
-                metricCard(
-                    label: "Requests (\(store.range))",
-                    value: number(store.summary?.requests),
-                    detail: store.summary.map { "\($0.errors) errors" } ?? nil
-                ) { store.page = .usage }
-                metricCard(
-                    label: "Avg Latency",
-                    value: latency(store.summary?.averageLatencyMs),
-                    detail: store.summary?.averageTtftMs.map { "TTFT \(latency($0))" }
-                ) { store.page = .usage }
-                metricCard(
-                    label: "Decode Speed",
-                    value: speed(store.summary?.decodeTokPerSec),
-                    detail: "Streaming only"
-                ) { store.page = .usage }
+            // Clickable 24h KPI table strip -> jumps to Usage
+            Button { store.page = .usage } label: {
+                HStack(spacing: 0) {
+                    metricCell(
+                        label: "Requests (\(store.range))",
+                        value: number(store.summary?.requests),
+                        detail: store.summary.map { "\($0.errors) errors" } ?? nil
+                    )
+                    verticalHairline
+                    metricCell(
+                        label: "Avg Latency",
+                        value: latency(store.summary?.averageLatencyMs),
+                        detail: store.summary?.averageTtftMs.map { "TTFT \(latency($0))" }
+                    )
+                    verticalHairline
+                    metricCell(
+                        label: "Decode Speed",
+                        value: speed(store.summary?.decodeTokPerSec),
+                        detail: "Streaming only"
+                    )
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                .flashTableSurface()
             }
+            .buttonStyle(.plain)
 
-            // Quiet Hardware & Environment strip (no tautologies)
-            VStack(alignment: .leading, spacing: 10) {
+            // Quiet Hardware & Environment table strip (no floating cards)
+            VStack(alignment: .leading, spacing: 0) {
                 sectionHeading("This Mac", trailing: store.hardware?.supported == true ? "COMPATIBLE" : "")
-                HStack(alignment: .top, spacing: 20) {
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                hairline
+                HStack(alignment: .top, spacing: 0) {
                     VStack(alignment: .leading, spacing: 6) {
                         factRow("Chip & Memory", value: store.hardware.map { "\($0.chipBrand) · \($0.totalMemoryGB) GB" } ?? "Detecting…")
                         factRow("macOS", value: store.hardware?.macosVersion ?? "—")
                         factRow("Splash Track", value: store.health?.engineTrack ?? "—")
                     }
+                    .padding(14)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    verticalHairline
                     VStack(alignment: .leading, spacing: 6) {
                         factRow("Router Endpoint", value: store.client.baseURL.absoluteString)
                         factRow("Model Folder", value: store.modelDirectory.isEmpty ? "—" : store.modelDirectory)
                         factRow("Audit Queue", value: store.health.map { "\($0.auditDropped) dropped · \($0.auditLost) unsaved" } ?? "—")
                     }
+                    .padding(14)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
+                .fixedSize(horizontal: false, vertical: true)
             }
-            .padding(14)
-            .flashSurface(subtle: true)
+            .flashTableSurface(subtle: true)
         }
     }
 
@@ -1180,9 +1193,10 @@ private struct FlashConsoleView: View {
                     let recommendedAlias = store.recommendation?.primary?.alias
                         ?? eligible.first(where: { $0.validated == true })?.alias
                         ?? eligible.first?.alias
-                    VStack(alignment: .leading, spacing: 10) {
-                        ForEach(grouped, id: \.family) { group in
+                    VStack(alignment: .leading, spacing: 0) {
+                        ForEach(Array(grouped.enumerated()), id: \.element.family) { index, group in
                             let selected = selectedVariant(for: group.family, variants: group.variants)
+                            if index > 0 { hairline }
                             modelCard(
                                 selected,
                                 variants: group.variants,
@@ -1190,6 +1204,7 @@ private struct FlashConsoleView: View {
                             )
                         }
                     }
+                    .flashTableSurface()
                 }
             }
             Text("Models are stored in your visible Model Folder (configured in Settings) and never in hidden caches. Every listed model pairs with a DFlash2 draft.")
@@ -1462,7 +1477,6 @@ private struct FlashConsoleView: View {
             }
         }
         .padding(13)
-        .flashSurface()
     }
 
     // MARK: - Usage (Column Headers, Readable Numbers, Filter Reset)
@@ -1481,16 +1495,21 @@ private struct FlashConsoleView: View {
                 ))
             }
 
-            HStack(spacing: 10) {
-                metricCard(label: "Requests", value: number(store.summary?.requests), detail: store.summary.map { "\($0.errors) errors" })
-                metricCard(
+            HStack(spacing: 0) {
+                metricCell(label: "Requests", value: number(store.summary?.requests), detail: store.summary.map { "\($0.errors) errors" })
+                verticalHairline
+                metricCell(
                     label: "Prompt / Completion",
                     value: store.summary.map { $0.requests > 0 && $0.knownUsageRequests == 0 ? "— / —" : "\(number($0.promptTokens)) / \(number($0.completionTokens))" } ?? "— / —",
                     detail: store.summary.map { "\($0.knownUsageRequests) of \($0.requests) known" }
                 )
-                metricCard(label: "Avg Latency / TTFT", value: "\(latency(store.summary?.averageLatencyMs)) / \(latency(store.summary?.averageTtftMs))")
-                metricCard(label: "Decode Speed", value: speed(store.summary?.decodeTokPerSec))
+                verticalHairline
+                metricCell(label: "Avg Latency / TTFT", value: "\(latency(store.summary?.averageLatencyMs)) / \(latency(store.summary?.averageTtftMs))")
+                verticalHairline
+                metricCell(label: "Decode Speed", value: speed(store.summary?.decodeTokPerSec))
             }
+            .fixedSize(horizontal: false, vertical: true)
+            .flashTableSurface()
 
             VStack(alignment: .leading, spacing: 10) {
                 sectionHeading("Hourly Activity", trailing: "LATEST 36 ACTIVE HOURS · UTC")
@@ -1521,12 +1540,15 @@ private struct FlashConsoleView: View {
                 }
             }
             .padding(13)
-            .flashSurface()
+            .flashTableSurface()
 
-            HStack(alignment: .top, spacing: 12) {
+            HStack(alignment: .top, spacing: 0) {
                 aggregateTable(title: "By Model", rows: store.byModel, showAll: $showAllModels, formatKey: { store.shortModelName(forEngineId: $0) ?? $0 })
+                verticalHairline
                 aggregateTable(title: "By Client", rows: store.byClient, showAll: $showAllClients)
             }
+            .fixedSize(horizontal: false, vertical: true)
+            .flashTableSurface()
 
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 8) {
@@ -2189,25 +2211,34 @@ private struct FlashConsoleView: View {
             .foregroundStyle(tint)
     }
 
-    private func metricCard(label: String, value: String, detail: String? = nil, action: (() -> Void)? = nil) -> some View {
-        let content = VStack(alignment: .leading, spacing: 5) {
-            Text(label).font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
-            Text(value).font(.system(size: 20, weight: .semibold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.75)
+    private var verticalHairline: some View {
+        Rectangle()
+            .fill(Color(nsColor: .separatorColor).opacity(0.55))
+            .frame(width: 1)
+    }
+
+    private func metricCell(label: String, value: String, detail: String? = nil) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(label.uppercased())
+                .font(.system(size: 10, weight: .medium, design: .monospaced))
+                .tracking(0.6)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+            Text(value)
+                .font(.system(size: 19, weight: .semibold))
+                .monospacedDigit()
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
             if let detail {
-                Text(detail).font(.system(size: 11)).foregroundStyle(.tertiary).lineLimit(1)
+                Text(detail)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.tertiary)
+                    .lineLimit(1)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(14)
-        .flashSurface()
-
-        return Group {
-            if let action {
-                Button(action: action) { content }.buttonStyle(.plain)
-            } else {
-                content
-            }
-        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
     }
 
     private func sectionHeading(_ title: String, trailing: String) -> some View {
@@ -2289,8 +2320,7 @@ private struct FlashConsoleView: View {
                 }.buttonStyle(.link).font(.system(size: 12))
             }
         }
-        .padding(16).frame(maxWidth: .infinity, alignment: .leading)
-        .flashSurface()
+        .padding(14).frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func labeledField(_ title: String, text: Binding<String>, placeholder: String) -> some View {
@@ -2339,12 +2369,16 @@ private struct FlashConsoleView: View {
 
 private extension View {
     func flashSurface(subtle: Bool = false) -> some View {
+        flashTableSurface(subtle: subtle)
+    }
+
+    func flashTableSurface(subtle: Bool = false) -> some View {
         background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
+            Rectangle()
                 .fill(subtle ? Color(nsColor: .controlBackgroundColor).opacity(0.45) : Color(nsColor: .controlBackgroundColor))
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
+            Rectangle()
                 .strokeBorder(Color(nsColor: .separatorColor).opacity(0.55), lineWidth: 1)
                 .allowsHitTesting(false)
         )
