@@ -107,6 +107,7 @@ final class FlashAppStore: ObservableObject {
     @Published var autoStartModelAlias: String? = nil
     @Published var pendingLaunchAgent: String? = nil
     @Published var isStartingForLaunch = false
+    @Published var showFirstRunDownloadSheet = false
     @Published var zshCLIInstalled: Bool = ShellIntegration.isInstalled(in: .zsh)
     @Published var bashCLIInstalled: Bool = ShellIntegration.isInstalled(in: .bash)
     @Published var autoInstallDelegateSkill: Bool = DelegateSkillManager.autoInstallEnabled
@@ -154,6 +155,7 @@ final class FlashAppStore: ObservableObject {
     }
 
     private var autoStartAttempted = false
+    private var firstRunChecked = false
     private var showingRefreshError = false
     private var noticeDismissTask: Task<Void, Never>?
     private var pollTask: Task<Void, Never>?
@@ -174,6 +176,38 @@ final class FlashAppStore: ObservableObject {
 
     private static func autoStartFileURL(in supportDir: URL) -> URL {
         supportDir.appendingPathComponent("autostart.json")
+    }
+
+    private static func onboardingFileURL(in supportDir: URL) -> URL {
+        supportDir.appendingPathComponent("onboarding.json")
+    }
+
+    private var hasSeenFirstRunOnboarding: Bool {
+        FileManager.default.fileExists(atPath: Self.onboardingFileURL(in: router.supportDir).path)
+    }
+
+    func markFirstRunOnboardingSeen() {
+        let url = Self.onboardingFileURL(in: router.supportDir)
+        let payload: [String: Any] = ["seen": true, "version": displayVersion ?? "unknown"]
+        if let data = try? JSONSerialization.data(withJSONObject: payload, options: [.prettyPrinted]) {
+            try? data.write(to: url, options: .atomic)
+        }
+    }
+
+    private func maybePromptFirstRunDownload() {
+        guard !firstRunChecked else { return }
+        guard !catalog.isEmpty else { return }
+        firstRunChecked = true
+        guard !hasSeenFirstRunOnboarding else { return }
+        // Only show on first run when no model is installed and no download is already running.
+        let hasInstalledModel = catalog.contains { $0.installed == true }
+        let hasActiveDownload = downloads.values.contains { $0.isActive }
+        guard !hasInstalledModel, !hasActiveDownload else {
+            markFirstRunOnboardingSeen()
+            return
+        }
+        guard hasModelFeed, preferredModelToDownload != nil, pendingLaunchAgent == nil else { return }
+        showFirstRunDownloadSheet = true
     }
 
     private static func loadAutoStartAlias(from supportDir: URL) -> String? {
@@ -282,6 +316,7 @@ final class FlashAppStore: ObservableObject {
                 catalog = cat.models
                 enginePackages = pkg
                 if let rec { recommendation = rec }
+                maybePromptFirstRunDownload()
             }
 
             if isWindowVisible && (page == .overview || page == .usage || forceAll) {
@@ -549,6 +584,22 @@ final class FlashAppStore: ObservableObject {
     }
 
     var preferredModelToDownload: CatalogModel? {
+        let isQwen4Ora: (CatalogModel) -> Bool = { m in
+            m.family == "Qwen4-35B-A3B" && (m.alias.lowercased().contains("ora") || m.engineId.lowercased().contains("ora"))
+        }
+        // Always prioritize our best-tested Qwen4 Ora model for this Mac first.
+        if let recAlias = recommendation?.primary?.alias,
+           let match = catalog.first(where: { $0.alias == recAlias && isQwen4Ora($0) }) {
+            return match
+        }
+        let hostMem = hardware?.totalMemoryGB ?? 24
+        let preferredOraAlias = hostMem <= 16 ? "flash__qwen4-35b-a3b-ora-26bpw" : "flash__qwen4-35b-a3b-ora-35bpw"
+        if let exact = catalog.first(where: { $0.alias == preferredOraAlias && $0.eligibleOnHost }) {
+            return exact
+        }
+        if let anyEligibleOra = catalog.first(where: { isQwen4Ora($0) && $0.eligibleOnHost }) {
+            return anyEligibleOra
+        }
         if let recAlias = recommendation?.primary?.alias,
            let match = catalog.first(where: { $0.alias == recAlias }) {
             return match
@@ -833,6 +884,19 @@ private struct FlashConsoleView: View {
         )) {
             if let agent = store.pendingLaunchAgent {
                 startModelToLaunchSheet(agent: agent)
+            }
+        }
+        .sheet(isPresented: Binding(
+            get: { store.showFirstRunDownloadSheet && store.pendingLaunchAgent == nil },
+            set: { presented in
+                if !presented {
+                    store.showFirstRunDownloadSheet = false
+                    store.markFirstRunOnboardingSeen()
+                }
+            }
+        )) {
+            if let model = store.preferredModelToDownload {
+                firstRunDownloadSheet(model: model)
             }
         }
         .confirmationDialog(
@@ -2456,6 +2520,141 @@ private struct FlashConsoleView: View {
         }
         .padding(20)
         .frame(width: 470)
+    }
+
+    private func firstRunDownloadSheet(model: CatalogModel) -> some View {
+        let quant = FlashAppStore.quantLabel(for: model)
+        let hostText: String = {
+            if let hw = store.hardware {
+                return "\(hw.chipBrand) · \(hw.totalMemoryGB) GB"
+            }
+            return "Apple Silicon"
+        }()
+        let ctxText: String = {
+            let ctx = model.defaultSafeContext ?? model.maxNativeContext ?? 81_920
+            return "\(ctx / 1024)K ctx"
+        }()
+        let sizeText: String = {
+            if model.alias.contains("ora-35bpw") { return "~27 GB" }
+            if model.alias.contains("ora-26bpw") { return "~24 GB" }
+            if let gb = model.estimatedWeightsGB { return "~\(gb) GB" }
+            return "Local GGUF"
+        }()
+
+        return VStack(alignment: .leading, spacing: 16) {
+            HStack(spacing: 12) {
+                if let icon = NSApp.applicationIconImage {
+                    Image(nsImage: icon)
+                        .resizable()
+                        .frame(width: 44, height: 44)
+                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                } else {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .fill(Color(nsColor: .systemOrange).opacity(0.16))
+                            .frame(width: 44, height: 44)
+                        Image(systemName: "bolt.fill")
+                            .font(.system(size: 20, weight: .semibold))
+                            .foregroundStyle(Color(nsColor: .systemOrange))
+                    }
+                }
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Welcome to Aether Flash")
+                        .font(.system(size: 16, weight: .semibold))
+                    Text("Download our recommended Qwen4 Ora model to start running local coding agents right away.")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 0) {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 6) {
+                        Text(model.family)
+                            .font(.system(size: 13.5, weight: .semibold))
+                        pill("Recommended", tint: Color(nsColor: .systemOrange))
+                        pill(quant, tint: Color(nsColor: .controlAccentColor))
+                        Spacer()
+                    }
+                    Text(model.shortDescription ?? "Top-tested Qwen4 Ora model tuned for fast local agentic coding on Apple Silicon.")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(12)
+
+                hairline
+
+                HStack(spacing: 0) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("YOUR MAC")
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                        Text(hostText)
+                            .font(.system(size: 11.5, weight: .medium, design: .monospaced))
+                            .lineLimit(1)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 9)
+
+                    verticalHairline
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("DOWNLOAD")
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                        Text(sizeText)
+                            .font(.system(size: 11.5, weight: .medium, design: .monospaced))
+                    }
+                    .frame(width: 96, alignment: .leading)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 9)
+
+                    verticalHairline
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("CONTEXT")
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                        Text(ctxText)
+                            .font(.system(size: 11.5, weight: .medium, design: .monospaced))
+                    }
+                    .frame(width: 96, alignment: .leading)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 9)
+                }
+            }
+            .flashTableSurface()
+
+            HStack {
+                Button("Not Now") {
+                    store.showFirstRunDownloadSheet = false
+                    store.markFirstRunOnboardingSeen()
+                }
+                .buttonStyle(.bordered)
+                Button("Browse Models") {
+                    store.showFirstRunDownloadSheet = false
+                    store.markFirstRunOnboardingSeen()
+                    store.page = .models
+                }
+                .buttonStyle(.bordered)
+                Spacer()
+                Button {
+                    store.showFirstRunDownloadSheet = false
+                    store.markFirstRunOnboardingSeen()
+                    store.page = .models
+                    Task { await store.downloadModel(model) }
+                } label: {
+                    Label("Download \(model.family)", systemImage: "arrow.down.circle.fill")
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(Color(nsColor: .systemOrange))
+            }
+        }
+        .padding(20)
+        .frame(width: 490)
     }
 
     // MARK: - Shared Helpers
