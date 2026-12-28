@@ -2,6 +2,9 @@
 
 All notable changes to **Aether Flash** are documented in this file.
 
+## [0.6.12] — 2026-12-27
+- **Bundled `aether-flash-delegate` skill & opt-out Settings toggle:** Bundled `skills/aether-flash-delegate/` in `Aether Flash.app`, auto-installed into `~/.agents/skills/aether-flash-delegate` on launch when missing, and added a concise **Agent Delegation Skill** opt-out toggle in **Settings**.
+
 ## [0.6.11] — 2026-12-27
 - **Replaced floating KPI & model cards with flat hairline-divided tables:** Replaced rounded floating cards across **Overview**, **Usage**, and **Models** with crisp, hairline-bordered table strips and joined rows using the same colors and separator borders.
 

@@ -107,10 +107,27 @@ final class FlashAppStore: ObservableObject {
     @Published var isStartingForLaunch = false
     @Published var zshCLIInstalled: Bool = ShellIntegration.isInstalled(in: .zsh)
     @Published var bashCLIInstalled: Bool = ShellIntegration.isInstalled(in: .bash)
+    @Published var autoInstallDelegateSkill: Bool = DelegateSkillManager.autoInstallEnabled
+    @Published var delegateSkillInstalled: Bool = DelegateSkillManager.isInstalled
 
     func refreshShellCLIStatus() {
         zshCLIInstalled = ShellIntegration.isInstalled(in: .zsh)
         bashCLIInstalled = ShellIntegration.isInstalled(in: .bash)
+        delegateSkillInstalled = DelegateSkillManager.isInstalled
+    }
+
+    func setAutoInstallDelegateSkill(_ enabled: Bool) {
+        DelegateSkillManager.autoInstallEnabled = enabled
+        autoInstallDelegateSkill = enabled
+        if enabled && !DelegateSkillManager.isInstalled {
+            do {
+                try DelegateSkillManager.install()
+                showNotice(.success, "Installed aether-flash-delegate skill in ~/.agents/skills/.", autoDismiss: true)
+            } catch {
+                showNotice(.error, error.localizedDescription)
+            }
+        }
+        delegateSkillInstalled = DelegateSkillManager.isInstalled
     }
 
     func installShellCLI(profiles: [ShellProfile]) {
@@ -1993,6 +2010,34 @@ private struct FlashConsoleView: View {
                     Text("Configured in \(active) · zero secrets stored · open a new terminal or run `source ~/.zshrc` to use.")
                         .font(.system(size: 11, design: .monospaced))
                         .foregroundStyle(.secondary)
+                }
+            }
+            .padding(14)
+            .flashSurface()
+
+            VStack(alignment: .leading, spacing: 10) {
+                sectionHeading(
+                    "Agent Delegation Skill",
+                    trailing: store.delegateSkillInstalled ? "INSTALLED" : "NOT INSTALLED"
+                )
+                Text("Lets external coding agents (Codex, Claude Code, Hermes, OpenCode) offload background tasks to Aether Flash at $0/token via ~/.agents/skills/aether-flash-delegate.")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Toggle(
+                    "Automatically reinstall if missing on launch",
+                    isOn: Binding(
+                        get: { store.autoInstallDelegateSkill },
+                        set: { store.setAutoInstallDelegateSkill($0) }
+                    )
+                )
+                .toggleStyle(.switch)
+                .controlSize(.small)
+                .font(.system(size: 12, weight: .medium))
+                if !store.autoInstallDelegateSkill {
+                    Text("Opted out — Aether Flash will not recreate the skill if you remove it.")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.tertiary)
                 }
             }
             .padding(14)

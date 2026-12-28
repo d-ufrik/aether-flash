@@ -105,6 +105,11 @@ if [[ -d "${ROOT_DIR}/skills/aether-flash" ]]; then
   cp -R "${ROOT_DIR}/skills/aether-flash" "${APP_BUNDLE}/Contents/Resources/pi/skills/aether-flash"
   chmod +x "${APP_BUNDLE}/Contents/Resources/pi/skills/aether-flash/scripts/flash_ctl.py"
 fi
+if [[ -d "${ROOT_DIR}/skills/aether-flash-delegate" ]]; then
+  mkdir -p "${APP_BUNDLE}/Contents/Resources/skills"
+  cp -R "${ROOT_DIR}/skills/aether-flash-delegate" "${APP_BUNDLE}/Contents/Resources/skills/aether-flash-delegate"
+  chmod +x "${APP_BUNDLE}/Contents/Resources/skills/aether-flash-delegate/scripts/"*.py
+fi
 # Brand the bundled Pi runtime deeply as "Aether Pi" with isolated .aether-pi config dir.
 cat > "${APP_BUNDLE}/Contents/Resources/pi/package.json" <<'PIEOF'
 {
