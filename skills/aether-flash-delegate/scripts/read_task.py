@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read the final result, progress notes, and artifacts of a delegated Aether Flash task."""
+"""Read the final result, DoD, progress notes, and artifacts of a delegated Aether Flash task."""
 
 from __future__ import annotations
 
@@ -12,6 +12,7 @@ from _common import reconcile_task, tail_file, task_dir_for
 def main() -> int:
     parser = argparse.ArgumentParser(description="Read the result and artifacts of a delegated Aether Flash task.")
     parser.add_argument("task_id", help="Task ID (with or without 'task-' prefix).")
+    parser.add_argument("--include-dod", action="store_true", help="Also print dod.md for side-by-side verification.")
     parser.add_argument("--include-logs", action="store_true", help="Also print stdout.log and stderr.log tails.")
     args = parser.parse_args()
 
@@ -23,6 +24,10 @@ def main() -> int:
     meta = reconcile_task(tdir)
     print(f"# task-{meta.get('task_id')} — {meta.get('title')} [{meta.get('status')}]")
     print(f"Task dir: {tdir}")
+    if (tdir / "task.md").is_file():
+        print(f"Task def: {tdir / 'task.md'}")
+    if (tdir / "dod.md").is_file():
+        print(f"DoD:      {tdir / 'dod.md'}")
 
     artifacts_dir = tdir / "artifacts"
     if artifacts_dir.is_dir():
@@ -31,6 +36,10 @@ def main() -> int:
             print("Artifacts:")
             for item in items:
                 print(f"  - {item}")
+
+    if args.include_dod and (tdir / "dod.md").is_file():
+        print("\n--- dod.md ---")
+        print((tdir / "dod.md").read_text(encoding="utf-8", errors="replace").rstrip())
 
     result_path = tdir / "result.md"
     if result_path.is_file() and result_path.stat().st_size > 0:

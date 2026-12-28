@@ -61,6 +61,28 @@ def find_flash_cli() -> Path | None:
     return Path(found) if found else None
 
 
+def host_memory_gb() -> int:
+    """Return total host unified memory in GiB (matching Aether Flash's planner)."""
+    try:
+        page_size = os.sysconf("SC_PAGE_SIZE")
+        phys_pages = os.sysconf("SC_PHYS_PAGES")
+        total_bytes = int(page_size) * int(phys_pages)
+        if total_bytes > 0:
+            return max(1, round(total_bytes / (1024 ** 3)))
+    except Exception:
+        pass
+    return 16
+
+
+def default_concurrency_for_host(total_mem_gb: int) -> int:
+    """Mirror aether-flash/router/src/catalog.rs::default_concurrency_for_host."""
+    if total_mem_gb <= 16:
+        return 1
+    if total_mem_gb <= 36:
+        return 2
+    return 4
+
+
 def resolve_router_base() -> str:
     runtime_path = SUPPORT_DIR / "runtime.json"
     if runtime_path.is_file():
@@ -104,50 +126,6 @@ def http_get_json(url: str, token: str | None = None, timeout: float = 3.0) -> t
             return exc.code, {"error": body}
     except Exception as exc:
         return 0, {"error": str(exc)}
-
-
-def probe_flash() -> dict[str, Any]:
-    base = resolve_router_base()
-    cli = find_flash_cli()
-    status_code, health = http_get_json(f"{base}/health")
-    running = status_code == 200 and isinstance(health, dict) and health.get("status") == "ok"
-
-    result: dict[str, Any] = {
-        "running": running,
-        "router_url": base,
-        "cli_path": str(cli) if cli else None,
-        "version": health.get("version") if isinstance(health, dict) else None,
-        "engine_phase": None,
-        "model_ready": False,
-        "active_model": None,
-        "effective_context_tokens": None,
-        "error": None if running else (health.get("error") if isinstance(health, dict) else "Aether Flash is not reachable"),
-    }
-    if not running:
-        return result
-
-    admin_key = read_admin_key()
-    if admin_key:
-        code, engine = http_get_json(f"{base}/api/engine/status", token=admin_key)
-        if code == 200 and isinstance(engine, dict):
-            phase = engine.get("phase")
-            result["engine_phase"] = phase
-            result["model_ready"] = phase == "ready"
-            result["active_model"] = engine.get("display_model") or engine.get("model")
-            result["effective_context_tokens"] = engine.get("effective_context_tokens")
-            if engine.get("error"):
-                result["error"] = engine.get("error")
-        code_m, models = http_get_json(f"{base}/v1/models", token=admin_key)
-        if code_m == 200 and isinstance(models, dict):
-            data = models.get("data") or []
-            if data and isinstance(data[0], dict):
-                result["active_model"] = data[0].get("id") or result["active_model"]
-                if result["effective_context_tokens"] is None:
-                    result["effective_context_tokens"] = data[0].get("context_length")
-                if result["engine_phase"] is None:
-                    result["engine_phase"] = "ready"
-                    result["model_ready"] = True
-    return result
 
 
 def pid_alive(pid: int | None) -> bool:
@@ -200,6 +178,83 @@ def list_all_task_dirs() -> list[Path]:
     dirs = [p for p in TASKS_ROOT.iterdir() if p.is_dir() and p.name.startswith("task-")]
     dirs.sort(key=lambda p: p.name, reverse=True)
     return dirs
+
+
+def get_active_tasks() -> list[dict[str, Any]]:
+    """Return all currently live queued/running delegated tasks across all callers."""
+    active: list[dict[str, Any]] = []
+    for tdir in list_all_task_dirs():
+        meta = reconcile_task(tdir)
+        if meta.get("status") in ("queued", "running") and pid_alive(meta.get("pid")):
+            active.append(meta)
+    return active
+
+
+def probe_flash() -> dict[str, Any]:
+    base = resolve_router_base()
+    cli = find_flash_cli()
+    mem_gb = host_memory_gb()
+    max_lanes_for_host = 64 if mem_gb > 36 else 16
+    max_concurrent = default_concurrency_for_host(mem_gb)
+    concurrency_source = "host-default"
+
+    status_code, health = http_get_json(f"{base}/health")
+    running = status_code == 200 and isinstance(health, dict) and health.get("status") == "ok"
+
+    active_tasks = get_active_tasks()
+
+    result: dict[str, Any] = {
+        "running": running,
+        "router_url": base,
+        "cli_path": str(cli) if cli else None,
+        "version": health.get("version") if isinstance(health, dict) else None,
+        "host_memory_gb": mem_gb,
+        "engine_phase": None,
+        "model_ready": False,
+        "active_model": None,
+        "effective_context_tokens": None,
+        "max_concurrent_requests": max_concurrent,
+        "concurrency_source": concurrency_source,
+        "active_tasks_count": len(active_tasks),
+        "active_task_ids": [t.get("task_id") for t in active_tasks if t.get("task_id")],
+        "available_slots": max(0, max_concurrent - len(active_tasks)),
+        "error": None if running else (health.get("error") if isinstance(health, dict) else "Aether Flash is not reachable"),
+    }
+    if not running:
+        return result
+
+    admin_key = read_admin_key()
+    if admin_key:
+        code_s, settings = http_get_json(f"{base}/api/settings", token=admin_key)
+        if code_s == 200 and isinstance(settings, dict):
+            configured = settings.get("default_max_concurrent_requests")
+            if isinstance(configured, int) and configured >= 1:
+                max_concurrent = min(configured, max_lanes_for_host)
+                concurrency_source = "settings"
+                result["max_concurrent_requests"] = max_concurrent
+                result["concurrency_source"] = concurrency_source
+                result["available_slots"] = max(0, max_concurrent - len(active_tasks))
+
+        code, engine = http_get_json(f"{base}/api/engine/status", token=admin_key)
+        if code == 200 and isinstance(engine, dict):
+            phase = engine.get("phase")
+            result["engine_phase"] = phase
+            result["model_ready"] = phase == "ready"
+            result["active_model"] = engine.get("display_model") or engine.get("model")
+            result["effective_context_tokens"] = engine.get("effective_context_tokens")
+            if engine.get("error"):
+                result["error"] = engine.get("error")
+        code_m, models = http_get_json(f"{base}/v1/models", token=admin_key)
+        if code_m == 200 and isinstance(models, dict):
+            data = models.get("data") or []
+            if data and isinstance(data[0], dict):
+                result["active_model"] = data[0].get("id") or result["active_model"]
+                if result["effective_context_tokens"] is None:
+                    result["effective_context_tokens"] = data[0].get("context_length")
+                if result["engine_phase"] is None:
+                    result["engine_phase"] = "ready"
+                    result["model_ready"] = True
+    return result
 
 
 def terminate_process_group(pid: int, grace_seconds: float = 3.0) -> bool:

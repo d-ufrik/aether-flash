@@ -24,12 +24,16 @@ def main() -> int:
 
     meta = reconcile_task(tdir)
     result_path = tdir / "result.md"
+    task_path = tdir / "task.md"
+    dod_path = tdir / "dod.md"
     artifacts_dir = tdir / "artifacts"
     artifacts = sorted(p.name for p in artifacts_dir.iterdir()) if artifacts_dir.is_dir() else []
 
     payload = {
         **meta,
         "alive": pid_alive(meta.get("pid")),
+        "task_file_exists": task_path.is_file(),
+        "dod_file_exists": dod_path.is_file(),
         "result_ready": result_path.is_file() and result_path.stat().st_size > 0,
         "artifacts": artifacts,
         "progress_tail": tail_file(tdir / "progress.md", args.lines),
@@ -45,6 +49,10 @@ def main() -> int:
     print(f"Caller:   {meta.get('caller')} | Model: {meta.get('model') or '?'}")
     print(f"Workdir:  {meta.get('cwd')}")
     print(f"Task dir: {tdir}")
+    if payload["task_file_exists"]:
+        print(f"Task def: {task_path}")
+    if payload["dod_file_exists"]:
+        print(f"DoD:      {dod_path}")
     print(f"Created:  {meta.get('created_at')} | Started: {meta.get('started_at')} | Finished: {meta.get('finished_at')}")
     if meta.get("exit_code") is not None:
         print(f"Exit:     {meta.get('exit_code')}")

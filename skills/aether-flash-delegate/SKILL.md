@@ -1,26 +1,41 @@
 ---
 name: aether-flash-delegate
 description: >-
-  Delegate coding, exploration, refactoring, test-writing, and analysis tasks in the background to local Aether Flash (Aether Pi) at $0/token, letting the main agent keep working unblocked. Use when the user asks to "ask Aether to generate module X", "delegate these tasks to Aether Flash", "tell Aether Flash to explore this directory", "run this on Aether Flash", "check Aether Flash tasks", or "stop Aether Flash tasks".
+  Delegate short, reachable coding, exploration, refactoring, test-writing, and analysis tasks in the background to local Aether Flash (Aether Pi) at $0/token, letting the main agent keep working unblocked. Use when the user asks to "ask Aether to generate module X", "delegate these tasks to Aether Flash", "tell Aether Flash to explore this directory", "run this on Aether Flash", "check Aether Flash tasks", or "stop Aether Flash tasks".
 ---
 
 # Aether Flash Delegate
 
-Offload background coding, codebase exploration, test generation, and analysis tasks to **Aether Flash's bundled Aether Pi** (`aether-flash aether-pi`) running locally on Apple Silicon at **\$0/token**, while the main agent (Codex, Claude Code, Hermes, OpenCode, Antigravity) continues other work unblocked.
+Offload short, well-scoped background coding, codebase exploration, test generation, and analysis tasks to **Aether Flash's bundled Aether Pi** (`aether-flash aether-pi`) running locally on Apple Silicon at **\$0/token**, while the main agent (Codex, Claude Code, Hermes, OpenCode, Antigravity) continues other work unblocked.
 
 > **Not to be confused with the internal `aether-flash` skill** bundled inside Aether Pi (which manages Flash models/settings). This general skill lets *external* coding agents summon Aether Pi as a background helper.
 
-## Task Workspace (`~/.local/aether-flash/task-<id>/`)
+## Capabilities, Concurrency Cap & Right-Sizing (Read First)
 
-Every delegated task gets a unique ID and a self-contained folder where Aether Pi documents **everything** (helper-mode rules are injected only for delegated runs via `--append-system-prompt`, never affecting interactive Aether Pi sessions):
+1. **NEVER exceed Aether Flash's configured concurrent tasks limit.**
+   - Aether Flash supports as many concurrent tasks as the Mac and its configured `default_max_concurrent_requests` allow (defaults: `1` on ≤16 GB, `2` on 24–36 GB, `4` on 48 GB+, or the user's explicit value in Aether Flash Settings).
+   - Always check available slots with `check_flash.py` first. `delegate_task.py` and `resume_task.py` enforce this limit strictly and refuse (exit code `4`) if `active_tasks >= max_concurrent_requests`. Never try to bypass it — wait for a running task to finish or stop one before launching another.
+2. **Delegate short, reachable tasks — NEVER a full big project in one pass.**
+   - Local models deliver high-value, near-frontier results on **bounded, single-slice tasks** (typically 1–5 files, one module, one test suite, one targeted refactor, one codebase audit, or one concrete bug fix).
+   - **Never** hand Aether Flash an entire application, multi-milestone feature, or open-ended mega-project in one shot.
+   - **Use the iterative verify-then-next loop for large work:**
+     1. Break the larger goal into small, independent, reachable slices.
+     2. Delegate **one** slice with a complete `task.md` and concrete `dod.md`.
+     3. When it finishes, **verify** its output (`read_task.py --include-dod`, inspect diff/tests).
+     4. Only after verifying slice 1, delegate slice 2 (and repeat).
+
+## File-First Task Workspace (`~/.local/aether-flash/task-<id>/`)
+
+Aether Pi does **NOT** depend on a giant CLI prompt. Instead, the main agent writes the full specification into `task.md` and `dod.md` inside the task directory, and `delegate_task.py` passes only a short CLI bootstrap message telling Aether Pi where those files live and how to read them:
 
 ```text
 ~/.local/aether-flash/task-<id>/
-├── meta.json        # task_id, caller, status, pid, cwd, model, timestamps, exit_code
-├── prompt.md        # exact structured brief passed by the main agent
-├── helper_rules.md  # delegated helper-mode documentation contract
+├── meta.json        # task_id, caller, status, pid, cwd, model, max_concurrent_requests, timestamps, exit_code
+├── task.md          # full, self-contained task definition written by the main agent (NOT passed via CLI)
+├── dod.md           # concrete Definition of Done checklist so Aether Pi knows exactly when to stop
+├── helper_rules.md  # delegated helper-mode contract (read task.md + dod.md first, stop when DoD passes)
 ├── progress.md      # live milestone log updated while Aether Pi works
-├── result.md        # final structured deliverable written by Aether Pi
+├── result.md        # final deliverable & DoD PASS/FAIL verification written by Aether Pi
 ├── artifacts/       # reports, analyses, diffs, or auxiliary outputs
 ├── stdout.log       # full stdout capture
 ├── stderr.log       # full stderr capture
@@ -29,62 +44,82 @@ Every delegated task gets a unique ID and a self-contained folder where Aether P
 
 ## Scripts (`scripts/`)
 
-All scripts are stdlib-only Python 3. Run them directly from this skill directory (`SKILL=~/.agents/skills/aether-flash-delegate/scripts`):
+All scripts are stdlib-only Python 3 (`SKILL=~/.agents/skills/aether-flash-delegate/scripts`):
 
 | Script | Purpose | Example |
 |---|---|---|
-| `check_flash.py` | Verify Aether Flash is running, CLI is present, and a model is ready | `python3 $SKILL/check_flash.py` (`--json`) |
-| `delegate_task.py` | Create `task-<id>/` and launch Aether Pi **detached in the background** | `python3 $SKILL/delegate_task.py --caller codex --cwd . --title "Explore auth" --read-only --prompt-file /tmp/brief.md` |
+| `check_flash.py` | Verify Flash is running, model is ready, and report `active/max` concurrency slots | `python3 $SKILL/check_flash.py` (`--json`) |
+| `init_task.py` | Scaffold `task-<id>/` with `task.md` and `dod.md` templates to fill in first | `python3 $SKILL/init_task.py --caller codex --cwd /abs/repo --title "Add parser tests"` |
+| `delegate_task.py` | Validate `task.md` + `dod.md` + concurrency cap and launch Aether Pi in background | `python3 $SKILL/delegate_task.py --start <task-id>` |
 | `list_tasks.py` | List delegated tasks (filter by `--caller` or `--status`) | `python3 $SKILL/list_tasks.py --caller codex --status running` |
 | `task_status.py` | Check live status, PID liveness, artifacts, and `progress.md` tail | `python3 $SKILL/task_status.py <task-id>` (`--json`) |
-| `read_task.py` | Read `result.md`, `progress.md`, and list `artifacts/` for review | `python3 $SKILL/read_task.py <task-id>` (`--include-logs`) |
-| `resume_task.py` | Resume an interrupted/failed task from its saved `session/` | `python3 $SKILL/resume_task.py <task-id>` |
+| `read_task.py` | Read `result.md`, `dod.md` (`--include-dod`), `progress.md`, and `artifacts/` | `python3 $SKILL/read_task.py <task-id> --include-dod` |
+| `resume_task.py` | Resume an interrupted/failed task from `session/` (respects concurrency cap) | `python3 $SKILL/resume_task.py <task-id>` |
 | `stop_task.py` | Gracefully stop one task, all tasks for a caller, or `--all` | `python3 $SKILL/stop_task.py --caller codex` / `<task-id>` / `--all` |
 | `clean_tasks.py` | Prune old finished/stopped/failed task directories (never deletes running tasks) | `python3 $SKILL/clean_tasks.py --older-than-days 7` (`--dry-run`) |
 
-## Workflow
+## Workflow (File-First Delegation)
 
-1. **Pre-flight check:** Run `python3 $SKILL/check_flash.py`. If Flash is not running or no model is started, inform the user clearly (do not spin or retry blindly).
-2. **Write an exceptional brief** (see template below). Local models deliver frontier-grade value when given crisp context, exact file paths, constraints, and a concrete verification command — never delegate vague one-liners like `"fix auth"`.
-3. **Launch in the background:** Call `delegate_task.py` with:
-   - `--caller <your-agent-name>` (`codex`, `claude`, `hermes`, `opencode`, `antigravity`) so you can list or stop *your own* tasks cleanly.
-   - `--read-only` for exploration, audits, and research tasks (locks Aether Pi to `read,grep,find,ls` so it cannot edit repo files).
-   - `--cwd <absolute-project-dir>` so Aether Pi starts in the right repository.
-4. **Keep working unblocked:** `delegate_task.py` returns immediately with `task_id` and `task_dir`. Continue other work instead of polling in a tight loop.
-5. **Review & integrate:** When ready, run `task_status.py <task-id>` and `read_task.py <task-id>` to inspect `result.md`, `artifacts/`, and any modified files, then verify/integrate into your main task.
-6. **Stop if needed:** Run `stop_task.py <task-id>` (or `stop_task.py --caller <agent>` / `--all`) to cleanly terminate the detached process group (`SIGTERM` → `SIGKILL`).
+1. **Pre-flight & capacity check:** Run `python3 $SKILL/check_flash.py`.
+   - Confirm Flash is running, a model is ready, and `available_slots >= 1`.
+   - If capacity is full (exit `4`), wait for a running task to finish before delegating another.
+2. **Initialize the task directory:** Run `init_task.py`:
+   ```bash
+   python3 $SKILL/init_task.py --caller codex --cwd /abs/path/to/repo --title "Add parser unit tests"
+   ```
+   (Add `--read-only` for exploration, audits, and research tasks so Aether Pi is locked to `read,grep,find,ls`.)
+3. **Author `task.md` and `dod.md` directly inside `~/.local/aether-flash/task-<id>/`:**
+   - Write `task.md` with enough concrete detail (goal, exact file paths, existing conventions, allowed/forbidden files, edge cases) that Aether Pi can complete the slice autonomously without asking questions.
+   - Write `dod.md` with a crisp, verifiable checkbox list so Aether Pi knows **exactly when to stop** and does not wander into extra refactors.
+4. **Start in the background:** Run `delegate_task.py --start <task-id>`.
+   - `delegate_task.py` validates `task.md`, `dod.md`, and the concurrency cap, then launches Aether Pi with a short CLI pointer to `task.md` and `dod.md`.
+   - *(One-shot alternative: `delegate_task.py --caller ... --cwd ... --title ... --task-file /path/to/task.md --dod-file /path/to/dod.md` copies both files into `task-<id>/` and launches the same way.)*
+5. **Keep working unblocked:** `delegate_task.py` returns immediately. Continue other work instead of polling in a tight loop.
+6. **Verify against `dod.md` before delegating the next slice:** Run `task_status.py <task-id>` and `read_task.py <task-id> --include-dod`. Verify the changes/tests yourself before launching the next task in a multi-step plan.
+7. **Stop if needed:** Run `stop_task.py <task-id>` (or `--caller <agent>` / `--all`) to terminate the detached process group cleanly.
 
-## Writing an Exceptional Delegation Brief
+## Writing `task.md` and `dod.md`
 
-Pass `--prompt-file` (or `--prompt`) structured with these 5 sections so Aether Pi produces high-value, review-ready work on the first pass:
-
+### `task.md` (Self-Contained Specification)
 ```markdown
+# Task Definition — Generate Sliding-Window Rate Limiter Tests
+
 ## Goal
-[One concrete outcome — e.g. "Generate the rate_limiter module in src/rate_limiter.rs with sliding-window unit tests."]
+Add unit tests for `src/rate_limiter.rs` covering burst allowance, window reset, and concurrent callers.
 
 ## Context & Relevant Files
-- Repo root: /abs/path/to/repo
-- Read first: src/middleware.rs, src/config.rs, Cargo.toml
-- Existing conventions: [error types, style rules, async runtime, test patterns]
+- Repo root: `/abs/path/to/repo`
+- Read first: `src/rate_limiter.rs`, `src/config.rs`, `Cargo.toml`
+- Existing conventions: use `#[tokio::test]` and existing `TestClock` helper in `src/test_utils.rs`.
 
 ## Scope & Constraints
-- Touch ONLY: [exact files/dirs allowed, or "Read-only — do not edit any repo files"]
-- Do NOT change: [protected interfaces, schemas, unrelated modules]
-- Edge cases to handle: [list concrete edge cases]
+- Touch ONLY: `src/rate_limiter.rs` (test module) or `tests/rate_limiter_tests.rs`.
+- Do NOT change: public signatures in `src/rate_limiter.rs`, `Cargo.toml`, or unrelated modules.
+- Edge cases: zero-limit config, exact window boundary timestamp, 10 concurrent tasks.
 
 ## Expected Deliverables
-- [Code changes in <cwd> OR markdown report saved to artifacts/<name>.md]
-- Update progress.md at major milestones and write a concise final summary in result.md.
-
-## Verification
-- Run: `<exact test/lint/build command>` and include the exact pass/fail output in result.md.
+- New/updated unit tests in the allowed path.
+- Milestone notes in `progress.md` and final summary in `result.md`.
 ```
 
-## Good vs. Bad Delegation Examples
+### `dod.md` (Explicit Stop Criteria)
+```markdown
+# Definition of Done — Generate Sliding-Window Rate Limiter Tests
 
-- **Good (high-leverage background offload):**
-  - *"Explore `backend/proxy/src/transforms/` in `--read-only` mode, map every backend transform and its unit tests, and write a table to `artifacts/transforms-map.md`."*
-  - *"Generate unit tests for `src/parser.ts` covering malformed JSON, UTF-8 escapes, and empty input, then run `npm test -- parser.test.ts`."*
-- **Bad (vague / wrong fit):**
-  - *"Fix the app"* (no scope, no files, no verification).
-  - Editing the exact same file concurrently with the main agent (avoid write-conflicts — assign disjoint files or use `--read-only`).
+Complete ONLY the criteria below. When every box is verified with concrete evidence, write `result.md` and STOP immediately.
+
+- [ ] Tests cover burst allowance, window reset, zero-limit config, boundary timestamp, and concurrent callers.
+- [ ] No files outside `tests/rate_limiter_tests.rs` were modified (`git status --short` confirms).
+- [ ] `cargo test rate_limiter` passes with 0 failures and 0 new warnings.
+- [ ] `result.md` is written with `## Summary`, `## Definition of Done Check` (PASS/FAIL + evidence per item), `## Files Touched / Examined`, and `## Verification`.
+```
+
+## Good vs. Bad Delegation
+
+- **Good (short, reachable, verifiable slice):**
+  - *"Explore `backend/proxy/src/transforms/` in `--read-only` mode, map every transform and its unit tests, and write `artifacts/transforms-map.md`."*
+  - *"Write unit tests for `src/parser.ts` covering malformed JSON, UTF-8 escapes, and empty input, and verify `npm test -- parser.test.ts` passes."*
+- **Bad (oversized or vague — DO NOT delegate):**
+  - *"Build the entire billing service, database migrations, frontend dashboard, and deploy scripts."* (Too big — break into small slices, verify each one, then delegate the next.)
+  - *"Fix auth"* (No file paths, no scope, no DoD.)
+  - Editing the exact same file concurrently with the main agent (assign disjoint files or use `--read-only`).

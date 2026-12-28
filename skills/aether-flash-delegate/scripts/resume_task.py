@@ -117,7 +117,7 @@ def main() -> int:
     parser.add_argument("task_id", nargs="?", help="Task ID to resume (with or without 'task-' prefix).")
     parser.add_argument(
         "--prompt",
-        default="Continue from where you left off in this task, complete any remaining deliverables, update progress.md, and write the final result.md.",
+        default="",
         help="Optional follow-up instruction for the resumed session.",
     )
     parser.add_argument("--timeout", type=int, default=1800, help="Timeout in seconds (default: 1800; 0 = unlimited).")
@@ -146,6 +146,23 @@ def main() -> int:
         print("Error: Aether Flash must be running with an active model ready before resuming.", file=sys.stderr)
         return 3
 
+    active_count = int(flash["active_tasks_count"])
+    max_concurrent = int(flash["max_concurrent_requests"])
+    if active_count >= max_concurrent:
+        ids = ", ".join(flash.get("active_task_ids") or []) or "unknown"
+        print(
+            f"Error: Concurrency limit reached ({active_count}/{max_concurrent} active tasks). Active: {ids}. "
+            "Wait for an active task to finish or stop one before resuming.",
+            file=sys.stderr,
+        )
+        return 4
+
+    resume_prompt = args.prompt.strip() or (
+        f"Continue from where you left off. Re-check {tdir / 'task.md'} and {tdir / 'dod.md'}, "
+        f"finish any remaining unchecked DoD criteria, update {tdir / 'progress.md'}, write {tdir / 'result.md'} "
+        f"with PASS/FAIL evidence for every DoD item, and STOP immediately once all DoD items pass."
+    )
+
     meta["cli_path"] = str(cli)
     meta["model"] = flash.get("active_model")
     meta["status"] = "queued"
@@ -158,7 +175,7 @@ def main() -> int:
             "--worker",
             str(tdir),
             "--prompt",
-            args.prompt,
+            resume_prompt,
             "--timeout",
             str(args.timeout),
         ],
