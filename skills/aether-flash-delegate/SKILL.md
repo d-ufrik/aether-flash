@@ -38,6 +38,7 @@ All scripts are stdlib-only Python 3. Run them directly from this skill director
 | `list_tasks.py` | List delegated tasks (filter by `--caller` or `--status`) | `python3 $SKILL/list_tasks.py --caller codex --status running` |
 | `task_status.py` | Check live status, PID liveness, artifacts, and `progress.md` tail | `python3 $SKILL/task_status.py <task-id>` (`--json`) |
 | `read_task.py` | Read `result.md`, `progress.md`, and list `artifacts/` for review | `python3 $SKILL/read_task.py <task-id>` (`--include-logs`) |
+| `resume_task.py` | Resume an interrupted/failed task from its saved `session/` | `python3 $SKILL/resume_task.py <task-id>` |
 | `stop_task.py` | Gracefully stop one task, all tasks for a caller, or `--all` | `python3 $SKILL/stop_task.py --caller codex` / `<task-id>` / `--all` |
 | `clean_tasks.py` | Prune old finished/stopped/failed task directories (never deletes running tasks) | `python3 $SKILL/clean_tasks.py --older-than-days 7` (`--dry-run`) |
 
