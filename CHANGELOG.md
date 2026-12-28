@@ -2,6 +2,9 @@
 
 All notable changes to **Aether Flash** are documented in this file.
 
+## [0.6.14] — 2026-12-27
+- **Explicit Dock icon loading:** Set `NSApp.applicationIconImage` from the bundled `AppIcon.icns` and refreshed `NSApp.dockTile` on launch so the macOS Dock and `⌘Tab` switcher always show the `.dmg` lightning-bolt icon.
+
 ## [0.6.13] — 2026-12-27
 - **Delegated Tasks tab & live menu bar indicator:** Added a dedicated **Tasks** tab in Aether Flash (flat hairline-divided table with live status, inline `result.md`/`progress.md`/`artifacts` inspector, and `Stop`/`Stop All` controls) plus a compact macOS menu bar indicator showing only the running count and calling coding agent(s) (e.g. `1 · codex`).
 - Auto-linked `aether-flash-delegate` into installed coding agents' skill folders (`~/.codex/skills`, `~/.claude/skills`, `~/.hermes/skills`, `~/.config/opencode/skills`, `~/.cursor/skills`).

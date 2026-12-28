@@ -49,6 +49,11 @@ final class MenubarApp: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
         installStandardMainMenu()
         NSApp.setActivationPolicy(.regular)
+        if let iconURL = Bundle.main.url(forResource: "AppIcon", withExtension: "icns"),
+           let iconImage = NSImage(contentsOf: iconURL) {
+            NSApp.applicationIconImage = iconImage
+            NSApp.dockTile.display()
+        }
         DelegateSkillManager.ensureInstalledIfEnabled()
 
         let adminKey = router.ensureAdminKey()
