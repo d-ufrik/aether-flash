@@ -831,6 +831,16 @@ private struct FlashConsoleView: View {
     var body: some View {
         VStack(spacing: 0) {
             unifiedHeader
+            if store.page == .agents {
+                HStack {
+                    Spacer(minLength: 0)
+                    agentsInlineSwitcher
+                    Spacer(minLength: 0)
+                }
+                .padding(.vertical, 8)
+                .background(Color(nsColor: .windowBackgroundColor))
+                .overlay(alignment: .bottom) { hairline }
+            }
             if store.page == .agents && store.agentsTab == .terminal {
                 terminalPage
             } else {
@@ -843,7 +853,7 @@ private struct FlashConsoleView: View {
                         pageContent
                     }
                     .padding(.horizontal, 18)
-                    .padding(.top, 14)
+                    .padding(.top, store.page == .agents ? 18 : 14)
                     .padding(.bottom, store.page == .settings && store.hasUnsavedSettings ? 72 : 20)
                     .frame(maxWidth: 920, alignment: .leading)
                     .frame(maxWidth: .infinity, alignment: .center)
@@ -1092,9 +1102,7 @@ private struct FlashConsoleView: View {
                     .foregroundStyle(.secondary)
             }
             Spacer(minLength: 8)
-            if store.page == .agents {
-                agentsInlineSwitcher
-            } else if store.page == .usage {
+            if store.page == .usage {
                 HStack(spacing: 6) {
                     Picker("Range", selection: Binding(
                         get: { store.range },
@@ -2187,8 +2195,6 @@ private struct FlashConsoleView: View {
     private var terminalPage: some View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
-                agentsInlineSwitcher
-                Divider().frame(height: 18)
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
                         ForEach(terminal.sessions) { session in
