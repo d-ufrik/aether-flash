@@ -96,9 +96,13 @@ Same 512-token Python CLI prompt (`todo.py` with `add`, `list`, `done`) recorded
 - *"Tell Aether Flash to explore `src/auth/` in read-only mode and map every endpoint."*
 
 ### How it works
-1. **Zero-setup installation:** Aether Flash automatically installs `skills/aether-flash-delegate/` into `~/.agents/skills/aether-flash-delegate` on launch and links it into any installed agent skill directories (`~/.codex/skills`, `~/.claude/skills`, `~/.hermes/skills`, `~/.config/opencode/skills`, `~/.cursor/skills`). Opt out anytime in **Settings → Agent Delegation Skill**.
-2. **Structured task workspaces:** Every delegated task gets an isolated directory at `~/.local/aether-flash/task-<id>/` containing `meta.json`, `prompt.md`, live `progress.md`, final `result.md`, `artifacts/`, `stdout.log`, `stderr.log`, and an isolated `session/` (helper-mode documentation rules apply **only** to delegated runs, never to interactive Aether Pi sessions).
-3. **Live visibility & full control:** Watch active background tasks right in the macOS menu bar (`⚡ 1` .. `⚡ 9+`, showing calling agent names when clicked) and in the dedicated **Tasks** tab — or manage them programmatically via 8 stdlib-only scripts (`check_flash.py`, `delegate_task.py`, `list_tasks.py`, `task_status.py`, `read_task.py`, `resume_task.py`, `stop_task.py`, `clean_tasks.py`).
+1. **Zero-setup installation:** Aether Flash automatically installs `skills/aether-flash-delegate/` into `~/.agents/skills/aether-flash-delegate` on launch and links it into any installed agent skill directories (`~/.gemini/antigravity/skills`, `~/.codex/skills`, `~/.claude/skills`, `~/.hermes/skills`, `~/.config/opencode/skills`, `~/.cursor/skills`). Opt out anytime in **Settings → Agent Delegation Skill**.
+2. **File-first task workspaces (`task.md` + `dod.md`):** Every delegated task gets an isolated directory at `~/.local/aether-flash/task-<id>/` with `meta.json`, full specification in `task.md`, an explicit stop-criteria checklist in `dod.md`, live `progress.md`, final `result.md`, `artifacts/`, `stdout.log`, `stderr.log`, and an isolated `session/` — with a hard concurrency guard that never exceeds Aether Flash's configured `max_concurrent_requests`.
+3. **Delegation-aware UI & full control:** Watch active background tasks right in the macOS menu bar (`⚡ 1` .. `⚡ 9+`), see which frontier agent delegated them when clicked, and inspect live RAM, 24h tokens, and `tok/s` — or open the dedicated **Tasks** tab / use the 9 stdlib-only scripts (`check_flash.py`, `init_task.py`, `delegate_task.py`, `list_tasks.py`, `task_status.py`, `read_task.py`, `resume_task.py`, `stop_task.py`, `clean_tasks.py`).
+
+<p align="center">
+  <img src="assets/flash-delegation-menu.jpg" alt="Aether Flash menu bar popover showing active delegated task from Antigravity, live RAM usage, 24h tokens, and decode speed" width="280" />
+</p>
 
 ---
 
