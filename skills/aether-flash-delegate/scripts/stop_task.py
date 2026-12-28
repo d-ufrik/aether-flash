@@ -12,6 +12,7 @@ from _common import (
     task_dir_for,
     terminate_process_group,
     utc_now,
+    write_completion_envelope,
     write_meta,
 )
 
@@ -26,8 +27,10 @@ def stop_one(tdir) -> bool:
     pid = meta.get("pid")
     killed = terminate_process_group(pid) if pid else False
     meta["status"] = "stopped"
+    meta["outcome"] = "STOPPED"
     meta["finished_at"] = utc_now()
     write_meta(tdir, meta)
+    write_completion_envelope(tdir, meta, "STOPPED")
     with (tdir / "progress.md").open("a", encoding="utf-8") as prog:
         prog.write(f"- [{utc_now()}] Stopped by caller\n")
     print(f"Stopped task-{meta.get('task_id')} (pid={pid}, signal_sent={killed})")

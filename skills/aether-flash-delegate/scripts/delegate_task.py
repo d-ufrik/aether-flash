@@ -19,8 +19,10 @@ from _common import (
     pid_alive,
     probe_flash,
     read_meta,
+    tail_file,
     task_dir_for,
     utc_now,
+    write_completion_envelope,
     write_meta,
 )
 
@@ -182,16 +184,30 @@ def run_worker_mode(task_dir: Path, timeout_sec: int) -> int:
             )
 
     latest = read_meta(task_dir) or meta
-    if latest.get("status") != "stopped":
-        latest["status"] = "completed" if exit_code == 0 else "failed"
+    if latest.get("status") == "stopped":
+        outcome = "STOPPED"
+    elif exit_code == 124:
+        latest["status"] = "failed"
+        outcome = "TIMED_OUT"
+    elif exit_code == 0 and result_path.is_file() and result_path.stat().st_size > 0:
+        latest["status"] = "completed"
+        outcome = "COMPLETED"
+    else:
+        latest["status"] = "failed"
+        outcome = "FAILED"
+        if not error_msg:
+            err_tail = tail_file(stderr_path, 8).strip()
+            error_msg = err_tail or f"Aether Pi exited with code {exit_code}"
+    latest["outcome"] = outcome
     latest["exit_code"] = exit_code
     latest["finished_at"] = utc_now()
     if error_msg:
         latest["error"] = error_msg
     write_meta(task_dir, latest)
+    write_completion_envelope(task_dir, latest, outcome, error_msg)
 
     with (task_dir / "progress.md").open("a", encoding="utf-8") as prog:
-        prog.write(f"- [{utc_now()}] Worker finished (status={latest['status']}, exit_code={exit_code})\n")
+        prog.write(f"- [{utc_now()}] Worker finished (outcome={outcome}, exit_code={exit_code})\n")
 
     return exit_code
 
@@ -456,7 +472,8 @@ def main() -> int:
         print(f"  Workdir:     {cwd}")
         print(f"  Task def:    {task_dir / 'task.md'}")
         print(f"  DoD:         {task_dir / 'dod.md'}")
-        print(f"  Check:       python3 {Path(__file__).parent / 'task_status.py'} {task_id}")
+        print(f"  Check later: python3 {Path(__file__).parent / 'read_task.py'} {task_id} --include-dod")
+        print("  IMPORTANT:   Keep working on independent tasks now. Do NOT poll task_status.py in a loop.")
     return 0
 
 

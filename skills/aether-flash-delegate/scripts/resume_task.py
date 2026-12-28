@@ -15,8 +15,10 @@ from _common import (
     pid_alive,
     probe_flash,
     read_meta,
+    tail_file,
     task_dir_for,
     utc_now,
+    write_completion_envelope,
     write_meta,
 )
 
@@ -98,16 +100,30 @@ def run_resume_worker(task_dir: Path, resume_prompt: str, timeout_sec: int) -> i
             )
 
     latest = read_meta(task_dir) or meta
-    if latest.get("status") != "stopped":
-        latest["status"] = "completed" if exit_code == 0 else "failed"
+    if latest.get("status") == "stopped":
+        outcome = "STOPPED"
+    elif exit_code == 124:
+        latest["status"] = "failed"
+        outcome = "TIMED_OUT"
+    elif exit_code == 0 and result_path.is_file() and result_path.stat().st_size > 0:
+        latest["status"] = "completed"
+        outcome = "COMPLETED"
+    else:
+        latest["status"] = "failed"
+        outcome = "FAILED"
+        if not error_msg:
+            err_tail = tail_file(stderr_path, 8).strip()
+            error_msg = err_tail or f"Resumed Aether Pi exited with code {exit_code}"
+    latest["outcome"] = outcome
     latest["exit_code"] = exit_code
     latest["finished_at"] = utc_now()
     if error_msg:
         latest["error"] = error_msg
     write_meta(task_dir, latest)
+    write_completion_envelope(task_dir, latest, outcome, error_msg)
 
     with (task_dir / "progress.md").open("a", encoding="utf-8") as prog:
-        prog.write(f"- [{utc_now()}] Resumed worker finished (status={latest['status']}, exit_code={exit_code})\n")
+        prog.write(f"- [{utc_now()}] Resumed worker finished (outcome={outcome}, exit_code={exit_code})\n")
     return exit_code
 
 

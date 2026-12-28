@@ -7,7 +7,7 @@ import argparse
 import json
 import sys
 
-from _common import pid_alive, reconcile_task, tail_file, task_dir_for
+from _common import pid_alive, read_completion_envelope, reconcile_task, tail_file, task_dir_for
 
 
 def main() -> int:
@@ -23,6 +23,10 @@ def main() -> int:
         return 1
 
     meta = reconcile_task(tdir)
+    envelope = read_completion_envelope(tdir)
+    outcome = envelope.get("outcome") or meta.get("outcome") or (
+        "RUNNING" if meta.get("status") in ("queued", "running") else str(meta.get("status", "UNKNOWN")).upper()
+    )
     result_path = tdir / "result.md"
     task_path = tdir / "task.md"
     dod_path = tdir / "dod.md"
@@ -31,6 +35,8 @@ def main() -> int:
 
     payload = {
         **meta,
+        "outcome": outcome,
+        "completion": envelope or None,
         "alive": pid_alive(meta.get("pid")),
         "task_file_exists": task_path.is_file(),
         "dod_file_exists": dod_path.is_file(),
@@ -45,7 +51,7 @@ def main() -> int:
         return 0
 
     print(f"Task:     task-{meta.get('task_id')}")
-    print(f"Status:   {meta.get('status')} (pid={meta.get('pid')}, alive={payload['alive']})")
+    print(f"Outcome:  {outcome} (status={meta.get('status')}, pid={meta.get('pid')}, alive={payload['alive']})")
     print(f"Caller:   {meta.get('caller')} | Model: {meta.get('model') or '?'}")
     print(f"Workdir:  {meta.get('cwd')}")
     print(f"Task dir: {tdir}")

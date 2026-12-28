@@ -156,6 +156,51 @@ def write_meta(task_dir: Path, meta: dict[str, Any]) -> None:
     tmp.replace(task_dir / "meta.json")
 
 
+def write_completion_envelope(task_dir: Path, meta: dict[str, Any], outcome: str, error: str | None = None) -> dict[str, Any]:
+    """Write a standardized subagent-style completion.json so callers unambiguously see COMPLETED/FAILED/CRASHED/TIMED_OUT/STOPPED."""
+    result_path = task_dir / "result.md"
+    result_ready = result_path.is_file() and result_path.stat().st_size > 0
+    artifacts_dir = task_dir / "artifacts"
+    artifacts = sorted(p.name for p in artifacts_dir.iterdir()) if artifacts_dir.is_dir() else []
+
+    duration_sec: int | None = None
+    try:
+        if meta.get("started_at") and meta.get("finished_at"):
+            t0 = datetime.strptime(meta["started_at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+            t1 = datetime.strptime(meta["finished_at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+            duration_sec = max(0, int((t1 - t0).total_seconds()))
+    except Exception:
+        pass
+
+    envelope: dict[str, Any] = {
+        "task_id": meta.get("task_id"),
+        "title": meta.get("title"),
+        "caller": meta.get("caller"),
+        "outcome": outcome,
+        "exit_code": meta.get("exit_code"),
+        "duration_sec": duration_sec,
+        "result_ready": result_ready,
+        "result_path": str(result_path),
+        "artifacts": artifacts,
+        "error": error or meta.get("error"),
+        "finished_at": meta.get("finished_at") or utc_now(),
+    }
+    tmp = task_dir / f".completion.{os.getpid()}.tmp"
+    tmp.write_text(json.dumps(envelope, indent=2) + "\n", encoding="utf-8")
+    tmp.replace(task_dir / "completion.json")
+    return envelope
+
+
+def read_completion_envelope(task_dir: Path) -> dict[str, Any]:
+    p = task_dir / "completion.json"
+    if not p.is_file():
+        return {}
+    try:
+        return json.loads(p.read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+
+
 def reconcile_task(task_dir: Path) -> dict[str, Any]:
     meta = read_meta(task_dir)
     if not meta:
@@ -164,11 +209,14 @@ def reconcile_task(task_dir: Path) -> dict[str, Any]:
     pid = meta.get("pid")
     if status in ("queued", "running") and not pid_alive(pid):
         result_path = task_dir / "result.md"
-        meta["status"] = "completed" if (result_path.is_file() and result_path.stat().st_size > 0) else "failed"
+        has_result = result_path.is_file() and result_path.stat().st_size > 0
+        meta["status"] = "completed" if has_result else "crashed"
+        meta["outcome"] = "COMPLETED" if has_result else "CRASHED"
         meta.setdefault("finished_at", utc_now())
-        if meta["status"] == "failed" and not meta.get("error"):
-            meta["error"] = "Background worker exited unexpectedly without writing result.md"
+        if not has_result and not meta.get("error"):
+            meta["error"] = "Background worker crashed or exited unexpectedly without writing result.md"
         write_meta(task_dir, meta)
+        write_completion_envelope(task_dir, meta, meta["outcome"], meta.get("error"))
     return meta
 
 

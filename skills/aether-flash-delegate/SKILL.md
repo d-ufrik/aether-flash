@@ -1,7 +1,7 @@
 ---
 name: aether-flash-delegate
 description: >-
-  Delegate short, reachable coding, exploration, refactoring, test-writing, and analysis tasks in the background to local Aether Flash (Aether Pi) at $0/token, letting the main agent keep working unblocked. Use when the user asks to "ask Aether to generate module X", "delegate these tasks to Aether Flash", "tell Aether Flash to explore this directory", "run this on Aether Flash", "check Aether Flash tasks", or "stop Aether Flash tasks".
+  Delegate short, reachable coding, exploration, refactoring, test-writing, and analysis tasks in the background to local Aether Flash (Aether Pi) at $0/token so the main frontier agent keeps doing heavy independent work unblocked (NEVER sit idle polling status). Use when the user asks to "ask Aether to generate module X", "delegate these tasks to Aether Flash", "tell Aether Flash to explore this directory", "run this on Aether Flash", "check Aether Flash tasks", or "stop Aether Flash tasks".
 ---
 
 # Aether Flash Delegate
@@ -10,19 +10,36 @@ Offload short, well-scoped background coding, codebase exploration, test generat
 
 > **Not to be confused with the internal `aether-flash` skill** bundled inside Aether Pi (which manages Flash models/settings). This general skill lets *external* coding agents summon Aether Pi as a background helper.
 
-## Capabilities, Concurrency Cap & Right-Sizing (Read First)
+## Ironclad Rules (Read Before Delegating)
 
-1. **NEVER exceed Aether Flash's configured concurrent tasks limit.**
+1. **DO NOT BABYSIT OR POLL IN A LOOP — KEEP DOING HEAVY WORK.**
+   - You are the frontier model, **not a babysitter**. The entire purpose of Aether Flash is to multiply your throughput so you can work on architecture, phased plans, independent modules, complex debugging, or reviews **in parallel** while Aether Pi executes the delegated slice at \$0/token.
+   - **NEVER** burn frontier turns repeating `task_status.py` ("still running… waiting… still active…").
+   - **Check status ONLY when one of these 3 conditions is true:**
+     1. You just finished an independent chunk of your own work and are ready to review/integrate Aether Flash's deliverable;
+     2. You genuinely need the delegated output to unblock your next step **and** there is no other independent work left on your plan/TODO list;
+     3. The user explicitly asks you to check on Aether Flash tasks.
+   - **If there is truly nothing else to do right now:** either tell the user the task ID is running in the background and end your turn (costing 0 tokens), or call `wait_task.py <task-id>` **once** (it blocks locally in Python at \$0 LLM tokens and returns the structured completion envelope when finished).
+2. **NEVER exceed Aether Flash's configured concurrent tasks limit.**
    - Aether Flash supports as many concurrent tasks as the Mac and its configured `default_max_concurrent_requests` allow (defaults: `1` on ≤16 GB, `2` on 24–36 GB, `4` on 48 GB+, or the user's explicit value in Aether Flash Settings).
    - Always check available slots with `check_flash.py` first. `delegate_task.py` and `resume_task.py` enforce this limit strictly and refuse (exit code `4`) if `active_tasks >= max_concurrent_requests`. Never try to bypass it — wait for a running task to finish or stop one before launching another.
-2. **Delegate short, reachable tasks — NEVER a full big project in one pass.**
+3. **Delegate short, reachable tasks — NEVER a full big project in one pass.**
    - Local models deliver high-value, near-frontier results on **bounded, single-slice tasks** (typically 1–5 files, one module, one test suite, one targeted refactor, one codebase audit, or one concrete bug fix).
    - **Never** hand Aether Flash an entire application, multi-milestone feature, or open-ended mega-project in one shot.
    - **Use the iterative verify-then-next loop for large work:**
-     1. Break the larger goal into small, independent, reachable slices.
-     2. Delegate **one** slice with a complete `task.md` and concrete `dod.md`.
-     3. When it finishes, **verify** its output (`read_task.py --include-dod`, inspect diff/tests).
-     4. Only after verifying slice 1, delegate slice 2 (and repeat).
+     1. Maintain a phased plan / TODO list with independent tracks so you always have parallel work while Aether runs.
+     2. Delegate **one** short, reachable slice with a complete `task.md` and concrete `dod.md`.
+     3. Continue working on your own independent tasks — do NOT poll.
+     4. When ready, read `completion.json` / `result.md` (`read_task.py --include-dod`), verify against `dod.md`, and only then delegate the next slice.
+
+## Standardized Subagent Completion Envelope (`completion.json`)
+
+Every worker automatically writes `completion.json` when it finishes, times out, is stopped, or crashes — giving you an unambiguous subagent-style outcome:
+- `COMPLETED` — exited `0` with non-empty `result.md`
+- `FAILED` — exited non-zero (includes exact `exit_code` and `stderr` tail in `error`)
+- `CRASHED` — background worker died unexpectedly without writing `result.md` (auto-detected by `reconcile_task`)
+- `TIMED_OUT` — hit `--timeout` (`exit_code: 124`)
+- `STOPPED` — terminated cleanly via `stop_task.py`
 
 ## File-First Task Workspace (`~/.local/aether-flash/task-<id>/`)
 
@@ -53,7 +70,8 @@ All scripts are stdlib-only Python 3 (`SKILL=~/.agents/skills/aether-flash-deleg
 | `delegate_task.py` | Validate `task.md` + `dod.md` + concurrency cap and launch Aether Pi in background | `python3 $SKILL/delegate_task.py --start <task-id>` |
 | `list_tasks.py` | List delegated tasks (filter by `--caller` or `--status`) | `python3 $SKILL/list_tasks.py --caller codex --status running` |
 | `task_status.py` | Check live status, PID liveness, artifacts, and `progress.md` tail | `python3 $SKILL/task_status.py <task-id>` (`--json`) |
-| `read_task.py` | Read `result.md`, `dod.md` (`--include-dod`), `progress.md`, and `artifacts/` | `python3 $SKILL/read_task.py <task-id> --include-dod` |
+| `read_task.py` | Read `completion.json` outcome, `result.md`, `dod.md` (`--include-dod`), and `artifacts/` | `python3 $SKILL/read_task.py <task-id> --include-dod` |
+| `wait_task.py` | **Last resort only** (when zero other work exists): block locally at \$0 LLM tokens until done | `python3 $SKILL/wait_task.py <task-id>` (`--json`) |
 | `resume_task.py` | Resume an interrupted/failed task from `session/` (respects concurrency cap) | `python3 $SKILL/resume_task.py <task-id>` |
 | `stop_task.py` | Gracefully stop one task, all tasks for a caller, or `--all` | `python3 $SKILL/stop_task.py --caller codex` / `<task-id>` / `--all` |
 | `clean_tasks.py` | Prune old finished/stopped/failed task directories (never deletes running tasks) | `python3 $SKILL/clean_tasks.py --older-than-days 7` (`--dry-run`) |

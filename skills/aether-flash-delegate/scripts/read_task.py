@@ -6,7 +6,7 @@ from __future__ import annotations
 import argparse
 import sys
 
-from _common import reconcile_task, tail_file, task_dir_for
+from _common import read_completion_envelope, reconcile_task, tail_file, task_dir_for
 
 
 def main() -> int:
@@ -22,7 +22,13 @@ def main() -> int:
         return 1
 
     meta = reconcile_task(tdir)
-    print(f"# task-{meta.get('task_id')} — {meta.get('title')} [{meta.get('status')}]")
+    envelope = read_completion_envelope(tdir)
+    outcome = envelope.get("outcome") or meta.get("outcome") or str(meta.get("status", "UNKNOWN")).upper()
+    print(f"# task-{meta.get('task_id')} — {meta.get('title')} [{outcome}]")
+    if envelope.get("duration_sec") is not None or meta.get("exit_code") is not None:
+        print(f"Outcome:  {outcome} | exit_code={meta.get('exit_code')} | duration={envelope.get('duration_sec')}s")
+    if envelope.get("error") or meta.get("error"):
+        print(f"Error:    {envelope.get('error') or meta.get('error')}")
     print(f"Task dir: {tdir}")
     if (tdir / "task.md").is_file():
         print(f"Task def: {tdir / 'task.md'}")
