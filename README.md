@@ -124,7 +124,9 @@ Same 512-token Python CLI prompt (`todo.py` with `add`, `list`, `done`) recorded
 3. **Delegation-aware UI & full control:** Watch active background tasks right in the macOS menu bar (`⚡ 1` .. `⚡ 9+`), see which frontier agent delegated them when clicked, and inspect live RAM, 24h tokens, and `tok/s` — or open the dedicated **Tasks** tab / use the 9 stdlib-only scripts (`check_flash.py`, `init_task.py`, `delegate_task.py`, `list_tasks.py`, `task_status.py`, `read_task.py`, `resume_task.py`, `stop_task.py`, `clean_tasks.py`).
 
 <p align="center">
-  <img src="assets/flash-delegation-menu.jpg" alt="Aether Flash menu bar popover showing active delegated task from Antigravity, live RAM usage, 24h tokens, and decode speed" width="280" />
+  <img src="assets/flash-agents-tasks.jpg" alt="Aether Flash Agents → Tasks view showing 20 completed background tasks delegated by Codex and Antigravity" width="460" />
+  &nbsp;&nbsp;
+  <img src="assets/flash-delegation-menu.jpg" alt="Aether Flash menu bar popover showing active delegated task from Antigravity, live RAM usage, 24h tokens, and decode speed" width="220" />
 </p>
 
 ---
