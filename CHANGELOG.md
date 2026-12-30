@@ -2,6 +2,9 @@
 
 All notable changes to **Aether Flash** are documented in this file.
 
+## [0.6.23] — 2026-12-29
+- **Local timezone timestamps across all views (`FlashWindow.swift`):** Converted all UTC timestamps to the Mac's local timezone (`TimeZone.current`) across **Usage → Hourly Activity** (chart x-axis + section heading timezone label), **Usage → Recent Traces** (column header + row timestamps), and **Agents → Tasks** (task creation timestamps).
+
 ## [0.6.22] — 2026-12-29
 - **Per-quantization model deletion in Models → Details (`FlashWindow.swift`):** Added a discrete trashcan button directly inside each installed quantization pill in expanded model details (with confirmation dialog; disabled with tooltip while that exact quantization is running) so users can remove individual downloaded quantizations instead of clearing all models.
 - **Per-task session deletion in Agents → Tasks (`DelegatedTasksStore.swift`, `FlashWindow.swift`):** Added a discrete trashcan button (with confirmation dialog) on each finished/stopped/failed task row to remove individual task folders from `~/.local/aether-flash`.
