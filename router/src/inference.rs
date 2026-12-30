@@ -43,6 +43,20 @@ pub struct InferenceState {
     pub audit: AuditSender,
 }
 
+fn extract_task_id(headers: &HeaderMap) -> Option<String> {
+    let raw = headers.get("x-aether-task-id")?.to_str().ok()?.trim();
+    let cleaned = raw.strip_prefix("task-").unwrap_or(raw);
+    if cleaned.is_empty()
+        || cleaned.len() > 64
+        || !cleaned
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    {
+        return None;
+    }
+    Some(cleaned.to_owned())
+}
+
 fn record_rejection(
     audit: &AuditSender,
     client: &str,
@@ -57,6 +71,7 @@ fn record_rejection(
         started_at: now.to_rfc3339(),
         bucket_utc: now.format("%Y-%m-%dT%H:00:00Z").to_string(),
         client: Some(client.to_owned()),
+        task_id: None,
         requested_model: None,
         served_model: None,
         engine_family: None,
@@ -310,11 +325,13 @@ pub async fn relay(
         }
     }
     let now = Utc::now();
+    let task_id = extract_task_id(&headers);
     let event = AuditEvent {
         request_id: Uuid::new_v4().to_string(),
         started_at: now.to_rfc3339(),
         bucket_utc: now.format("%Y-%m-%dT%H:00:00Z").to_string(),
         client: Some(key.name),
+        task_id,
         requested_model: Some(requested_model),
         served_model: Some(engine.public_name.clone()),
         engine_family: engine.engine_family.clone(),
@@ -633,6 +650,7 @@ mod tests {
             started_at: "2026-12-20T12:15:00Z".into(),
             bucket_utc: "2026-12-20T12:00:00Z".into(),
             client: None,
+            task_id: None,
             requested_model: None,
             served_model: None,
             engine_family: None,

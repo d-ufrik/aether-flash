@@ -46,6 +46,7 @@ pub struct TraceRow {
     request_id: String,
     started_at: String,
     client: Option<String>,
+    task_id: Option<String>,
     requested_model: Option<String>,
     served_model: Option<String>,
     engine_family: Option<String>,
@@ -172,7 +173,7 @@ fn since(range: Option<&str>) -> Result<Option<String>, StatusCode> {
     ))
 }
 
-const TRACE_COLUMNS: &str = "request_id, started_at, client, requested_model, served_model, engine_family, engine_version, protocol, streaming, status_code, prompt_tokens, completion_tokens, latency_ms, ttft_ms, error_type";
+const TRACE_COLUMNS: &str = "request_id, started_at, client, task_id, requested_model, served_model, engine_family, engine_version, protocol, streaming, status_code, prompt_tokens, completion_tokens, latency_ms, ttft_ms, error_type";
 
 pub async fn traces(
     State(pool): State<SqlitePool>,
@@ -199,7 +200,7 @@ pub async fn traces(
            AND (?4 IS NULL OR protocol = ?4) \
            AND (?5 IS NULL OR (?5 = 'error' AND (error_type IS NOT NULL OR status_code >= 400)) \
                 OR (?5 = 'ok' AND error_type IS NULL AND (status_code IS NULL OR status_code < 400))) \
-           AND (?6 IS NULL OR request_id LIKE ?6 OR requested_model LIKE ?6 OR client LIKE ?6 OR error_type LIKE ?6) \
+           AND (?6 IS NULL OR request_id LIKE ?6 OR requested_model LIKE ?6 OR client LIKE ?6 OR task_id LIKE ?6 OR error_type LIKE ?6) \
          ORDER BY started_at DESC, request_id DESC LIMIT ?7 OFFSET ?8"
     );
     let rows = sqlx::query_as(&sql)

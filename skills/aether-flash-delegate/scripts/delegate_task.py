@@ -147,6 +147,12 @@ def run_worker_mode(task_dir: Path, timeout_sec: int) -> int:
     stdout_path = task_dir / "stdout.log"
     stderr_path = task_dir / "stderr.log"
 
+    child_env = os.environ.copy()
+    child_env["AETHER_FLASH_TASK_ID"] = task_id
+    pi_agent_dir = task_dir / "pi-agent"
+    pi_agent_dir.mkdir(parents=True, exist_ok=True)
+    child_env["AETHER_FLASH_PI_DIR"] = str(pi_agent_dir)
+
     exit_code = 1
     error_msg: str | None = None
     try:
@@ -154,6 +160,7 @@ def run_worker_mode(task_dir: Path, timeout_sec: int) -> int:
             proc = subprocess.Popen(
                 cmd,
                 cwd=str(cwd),
+                env=child_env,
                 stdout=out_f,
                 stderr=err_f,
                 stdin=subprocess.DEVNULL,

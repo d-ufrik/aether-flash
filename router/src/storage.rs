@@ -18,6 +18,7 @@ pub struct Trace<'a> {
     pub started_at: &'a str,
     pub bucket_utc: &'a str,
     pub client: Option<&'a str>,
+    pub task_id: Option<&'a str>,
     pub requested_model: Option<&'a str>,
     pub served_model: Option<&'a str>,
     pub engine_family: Option<&'a str>,
@@ -49,8 +50,8 @@ pub async fn insert_trace(pool: &SqlitePool, trace: &Trace<'_>) -> Result<()> {
     anyhow::ensure!(trace.latency_ms.is_none_or(|n| n >= 0), "negative latency");
     anyhow::ensure!(trace.ttft_ms.is_none_or(|n| n >= 0), "negative TTFT");
     let mut tx = pool.begin().await?;
-    sqlx::query("INSERT INTO usage_traces (request_id, started_at, client, requested_model, served_model, engine_family, engine_version, protocol, streaming, status_code, prompt_tokens, completion_tokens, latency_ms, ttft_ms, error_type) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
-        .bind(trace.request_id).bind(trace.started_at).bind(trace.client)
+    sqlx::query("INSERT INTO usage_traces (request_id, started_at, client, task_id, requested_model, served_model, engine_family, engine_version, protocol, streaming, status_code, prompt_tokens, completion_tokens, latency_ms, ttft_ms, error_type) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+        .bind(trace.request_id).bind(trace.started_at).bind(trace.client).bind(trace.task_id)
         .bind(trace.requested_model).bind(trace.served_model).bind(trace.engine_family)
         .bind(trace.engine_version).bind(trace.protocol).bind(i64::from(trace.streaming))
         .bind(trace.status_code)
@@ -516,6 +517,7 @@ mod tests {
             started_at: "2026-12-20T12:15:00Z",
             bucket_utc: "2026-12-20T12:00:00Z",
             client: Some("pi"),
+            task_id: None,
             requested_model: Some("flash-model"),
             served_model: None,
             engine_family: None,
@@ -613,6 +615,7 @@ mod tests {
             started_at: "2026-12-20T12:15:00Z",
             bucket_utc: "2026-12-20T12:00:00Z",
             client: Some("pi"),
+            task_id: None,
             requested_model: Some("m"),
             served_model: Some("m"),
             engine_family: Some("splash-m3-plus"),

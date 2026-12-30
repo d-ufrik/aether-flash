@@ -660,20 +660,35 @@ async fn main() -> Result<()> {
             } else {
                 json!(["text"])
             };
+            let task_id_header = std::env::var("AETHER_FLASH_TASK_ID")
+                .ok()
+                .map(|v| v.trim().strip_prefix("task-").unwrap_or(v.trim()).to_owned())
+                .filter(|v| {
+                    !v.is_empty()
+                        && v.len() <= 64
+                        && v.bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+                });
+            let mut provider_obj = json!({
+                "baseUrl": format!("{base}/v1"),
+                "api": "openai-completions",
+                "apiKey": "!printenv AETHER_FLASH_AGENT_KEY",
+                "models": [{
+                    "id": &model.id,
+                    "reasoning": true,
+                    "input": pi_inputs,
+                    "contextWindow": model.context_length,
+                    "maxTokens": response_tokens,
+                }]
+            });
+            if let Some(tid) = task_id_header {
+                if let Some(map) = provider_obj.as_object_mut() {
+                    map.insert("headers".into(), json!({ "x-aether-task-id": tid }));
+                }
+            }
             let models_json = json!({
                 "providers": {
-                    "aether-flash": {
-                        "baseUrl": format!("{base}/v1"),
-                        "api": "openai-completions",
-                        "apiKey": "!printenv AETHER_FLASH_AGENT_KEY",
-                        "models": [{
-                            "id": &model.id,
-                            "reasoning": true,
-                            "input": pi_inputs,
-                            "contextWindow": model.context_length,
-                            "maxTokens": response_tokens,
-                        }]
-                    }
+                    "aether-flash": provider_obj
                 }
             });
             write_private_file(

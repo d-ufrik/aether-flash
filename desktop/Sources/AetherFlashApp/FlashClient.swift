@@ -256,6 +256,7 @@ struct UsageTrace: Decodable, Identifiable {
     let requestId: String
     let startedAt: String
     let client: String?
+    let taskId: String?
     let requestedModel: String?
     let servedModel: String?
     let engineFamily: String?
@@ -273,6 +274,7 @@ struct UsageTrace: Decodable, Identifiable {
         case client, protocolName = "protocol"
         case requestId = "request_id"
         case startedAt = "started_at"
+        case taskId = "task_id"
         case requestedModel = "requested_model"
         case servedModel = "served_model"
         case engineFamily = "engine_family"

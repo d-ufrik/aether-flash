@@ -2001,12 +2001,13 @@ private struct FlashConsoleView: View {
                 // Explicit column headers
                 HStack(spacing: 10) {
                     Spacer().frame(width: 14)
-                    Text("Time (UTC)").frame(width: 145, alignment: .leading)
-                    Text("Client").frame(width: 100, alignment: .leading)
+                    Text("Time (UTC)").frame(width: 138, alignment: .leading)
+                    Text("Client").frame(width: 72, alignment: .leading)
+                    Text("Task").frame(width: 122, alignment: .leading)
                     Text("Model").frame(maxWidth: .infinity, alignment: .leading)
                     Text("Protocol").frame(width: 80, alignment: .leading)
-                    Text("Status").frame(width: 60, alignment: .trailing)
-                    Text("Tokens").frame(width: 110, alignment: .trailing)
+                    Text("Status").frame(width: 56, alignment: .trailing)
+                    Text("Tokens").frame(width: 108, alignment: .trailing)
                 }
                 .font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(.secondary)
@@ -2050,42 +2051,133 @@ private struct FlashConsoleView: View {
         }
     }
 
+    private func resolvedTaskID(for trace: UsageTrace) -> String? {
+        if let explicit = trace.taskId, !explicit.isEmpty {
+            return explicit
+        }
+        // Fallback for historical flash-pi traces recorded before x-aether-task-id tagging:
+        // match by UTC timestamp window against local delegated tasks.
+        guard trace.client == "flash-pi" else { return nil }
+        let ts = String(trace.startedAt.prefix(19))
+        for task in delegatedTasks.tasks {
+            guard let startRaw = task.startedAt ?? task.createdAt else { continue }
+            let start = String(startRaw.prefix(19))
+            if ts < start { continue }
+            if let endRaw = task.finishedAt {
+                let end = String(endRaw.prefix(19))
+                if ts <= end { return task.id }
+            } else if task.isActive {
+                return task.id
+            }
+        }
+        return nil
+    }
+
+    private func openDelegatedTask(_ taskId: String) {
+        delegatedTasks.refresh()
+        taskFilter = "all"
+        if let idx = delegatedTasks.tasks.firstIndex(where: { $0.id == taskId }) {
+            taskPage = idx / 8
+        } else {
+            taskPage = 0
+        }
+        expandedTaskID = taskId
+        store.agentsTab = .tasks
+        store.page = .agents
+    }
+
     private func traceRow(_ trace: UsageTrace) -> some View {
         let isError = trace.errorType != nil || (trace.statusCode ?? 200) >= 400
         let expanded = expandedTraceID == trace.id
+        let linkedTaskId = resolvedTaskID(for: trace)
         return VStack(alignment: .leading, spacing: 0) {
-            Button {
-                expandedTraceID = expanded ? nil : trace.id
-            } label: {
-                HStack(spacing: 10) {
-                    Image(systemName: expanded ? "chevron.down" : "chevron.right")
-                        .font(.system(size: 10, weight: .semibold)).foregroundStyle(.tertiary)
-                        .frame(width: 14)
-                    Text(String(trace.startedAt.prefix(19).replacingOccurrences(of: "T", with: " ")))
-                        .font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary)
-                        .frame(width: 145, alignment: .leading)
-                    Text(trace.client ?? "—")
-                        .font(.system(size: 12)).lineLimit(1)
-                        .frame(width: 100, alignment: .leading)
-                    Text(store.shortModelName(forEngineId: trace.servedModel ?? trace.requestedModel) ?? "—")
-                        .font(.system(size: 11, design: .monospaced)).lineLimit(1).truncationMode(.middle)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    Text(trace.protocolName.replacingOccurrences(of: "/v1/", with: ""))
-                        .font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary)
-                        .frame(width: 80, alignment: .leading)
-                    pill(trace.statusCode.map(String.init) ?? trace.errorType ?? "—", tint: isError ? Color(nsColor: .systemRed) : Color(nsColor: .systemGreen))
-                        .frame(width: 60, alignment: .trailing)
-                    Text("\(number(trace.promptTokens)) / \(number(trace.completionTokens))")
-                        .font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary)
-                        .frame(width: 110, alignment: .trailing)
+            HStack(spacing: 10) {
+                Button {
+                    expandedTraceID = expanded ? nil : trace.id
+                } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: expanded ? "chevron.down" : "chevron.right")
+                            .font(.system(size: 10, weight: .semibold)).foregroundStyle(.tertiary)
+                            .frame(width: 14)
+                        Text(String(trace.startedAt.prefix(19).replacingOccurrences(of: "T", with: " ")))
+                            .font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary)
+                            .frame(width: 138, alignment: .leading)
+                        Text(trace.client ?? "—")
+                            .font(.system(size: 12)).lineLimit(1)
+                            .frame(width: 72, alignment: .leading)
+                    }
+                    .contentShape(Rectangle())
                 }
-                .contentShape(Rectangle())
+                .buttonStyle(.plain)
+
+                Group {
+                    if let tid = linkedTaskId {
+                        let shortLabel = tid.count > 13 ? String(tid.suffix(11)) : tid
+                        Button {
+                            openDelegatedTask(tid)
+                        } label: {
+                            HStack(spacing: 3) {
+                                Image(systemName: "checklist")
+                                    .font(.system(size: 9, weight: .semibold))
+                                Text(shortLabel)
+                                    .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                                    .lineLimit(1)
+                            }
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Color(nsColor: .systemOrange).opacity(0.14), in: Capsule())
+                            .foregroundStyle(Color(nsColor: .systemOrange))
+                        }
+                        .buttonStyle(.plain)
+                        .help("Open task-\(tid) in Agents → Tasks")
+                    } else {
+                        Text("—")
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundStyle(.tertiary)
+                    }
+                }
+                .frame(width: 122, alignment: .leading)
+
+                Button {
+                    expandedTraceID = expanded ? nil : trace.id
+                } label: {
+                    HStack(spacing: 10) {
+                        Text(store.shortModelName(forEngineId: trace.servedModel ?? trace.requestedModel) ?? "—")
+                            .font(.system(size: 11, design: .monospaced)).lineLimit(1).truncationMode(.middle)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        Text(trace.protocolName.replacingOccurrences(of: "/v1/", with: ""))
+                            .font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary)
+                            .frame(width: 80, alignment: .leading)
+                        pill(trace.statusCode.map(String.init) ?? trace.errorType ?? "—", tint: isError ? Color(nsColor: .systemRed) : Color(nsColor: .systemGreen))
+                            .frame(width: 56, alignment: .trailing)
+                        Text("\(number(trace.promptTokens)) / \(number(trace.completionTokens))")
+                            .font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary)
+                            .frame(width: 108, alignment: .trailing)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
             }
-            .buttonStyle(.plain)
             if expanded {
                 let engineName = [trace.engineFamily, trace.engineVersion].compactMap { $0 }.joined(separator: " · ")
                 VStack(alignment: .leading, spacing: 6) {
                     detailRow("Request ID", value: trace.requestId)
+                    if let tid = linkedTaskId {
+                        HStack(alignment: .firstTextBaseline, spacing: 10) {
+                            Text("Task ID")
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(.secondary)
+                                .frame(width: 80, alignment: .leading)
+                            Button {
+                                openDelegatedTask(tid)
+                            } label: {
+                                Label("task-\(tid) — Open in Agents → Tasks", systemImage: "arrow.up.right.square")
+                                    .font(.system(size: 11, weight: .medium, design: .monospaced))
+                            }
+                            .buttonStyle(.link)
+                            .foregroundStyle(Color(nsColor: .systemOrange))
+                        }
+                    }
                     detailRow("Requested", value: store.shortModelName(forEngineId: trace.requestedModel) ?? "Unknown")
                     detailRow("Served", value: store.shortModelName(forEngineId: trace.servedModel) ?? "Unknown")
                     detailRow("Engine", value: engineName.isEmpty ? "Unknown" : engineName)
