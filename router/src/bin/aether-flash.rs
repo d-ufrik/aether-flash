@@ -301,6 +301,213 @@ fn find_in_path(binary: &str) -> Option<PathBuf> {
     None
 }
 
+fn agent_engine_control_allowed() -> bool {
+    let Ok(support_dir) = default_flash_support_dir() else {
+        return true;
+    };
+    let path = support_dir.join("agent_control.json");
+    let Ok(raw) = std::fs::read_to_string(&path) else {
+        return true; // enabled by default
+    };
+    serde_json::from_str::<serde_json::Value>(&raw)
+        .ok()
+        .and_then(|v| v.get("allow_agent_engine_control").and_then(serde_json::Value::as_bool))
+        .unwrap_or(true)
+}
+
+fn read_admin_api_key() -> Result<String> {
+    if let Ok(key) = std::env::var("AETHER_FLASH_API_KEY") {
+        let trimmed = key.trim();
+        if !trimmed.is_empty() {
+            return Ok(trimmed.to_owned());
+        }
+    }
+    let dir = default_flash_support_dir()?;
+    read_validated_key_file(&dir.join("admin.key"), "admin.key")
+}
+
+async fn run_start(base: &str, client: &reqwest::Client, args: Vec<std::ffi::OsString>) -> Result<()> {
+    if !agent_engine_control_allowed() {
+        bail!("Agent engine control is disabled in Aether Flash Settings (enable \"Allow agents to start & stop the local model\" to allow CLI start/stop).");
+    }
+    ensure_flash_running(base, client, "start").await?;
+    let key = read_admin_api_key()?;
+
+    let mut requested_model: Option<String> = None;
+    let mut i = 0;
+    while i < args.len() {
+        let arg = args[i].to_string_lossy();
+        if arg == "--model" && i + 1 < args.len() {
+            requested_model = Some(args[i + 1].to_string_lossy().trim().to_owned());
+            i += 2;
+            continue;
+        }
+        if let Some(val) = arg.strip_prefix("--model=") {
+            requested_model = Some(val.trim().to_owned());
+        }
+        i += 1;
+    }
+
+    if let Ok(resp) = client
+        .get(format!("{base}/api/engine/status"))
+        .bearer_auth(&key)
+        .send()
+        .await
+    {
+        if resp.status().is_success() {
+            if let Ok(status) = resp.json::<serde_json::Value>().await {
+                if status.get("phase").and_then(serde_json::Value::as_str) == Some("ready")
+                    && requested_model.is_none()
+                {
+                    println!("{}", serde_json::to_string_pretty(&json!({
+                        "action": "start",
+                        "already_running": true,
+                        "engine": status
+                    }))?);
+                    return Ok(());
+                }
+            }
+        }
+    }
+
+    // Resolve target engine_id from --model, recommendation primary, or first installed model.
+    let catalog: serde_json::Value = client
+        .get(format!("{base}/api/catalog"))
+        .bearer_auth(&key)
+        .send()
+        .await
+        .context("failed to fetch Flash model catalog")?
+        .json()
+        .await
+        .context("invalid /api/catalog JSON")?;
+    let models = catalog
+        .get("models")
+        .and_then(serde_json::Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let installed: Vec<&serde_json::Value> = models
+        .iter()
+        .filter(|m| m.get("installed").and_then(serde_json::Value::as_bool) == Some(true))
+        .collect();
+    if installed.is_empty() {
+        bail!("No local models are installed in Aether Flash. Open Aether Flash → Models and download a model first.");
+    }
+
+    let chosen: &serde_json::Value = if let Some(ref want) = requested_model {
+        let want_lower = want.to_lowercase();
+        installed
+            .iter()
+            .copied()
+            .find(|m| {
+                m.get("alias").and_then(serde_json::Value::as_str).is_some_and(|s| s.eq_ignore_ascii_case(want))
+                    || m.get("engine_id").and_then(serde_json::Value::as_str).is_some_and(|s| s.eq_ignore_ascii_case(want))
+                    || m.get("family").and_then(serde_json::Value::as_str).is_some_and(|s| s.to_lowercase() == want_lower)
+            })
+            .with_context(|| format!("Requested model '{want}' is not installed in Aether Flash."))?
+    } else {
+        let rec_alias = client
+            .get(format!("{base}/api/catalog/recommendation"))
+            .bearer_auth(&key)
+            .send()
+            .await
+            .ok()
+            .and_then(|r| if r.status().is_success() { Some(r) } else { None });
+        let rec_primary = if let Some(r) = rec_alias {
+            r.json::<serde_json::Value>()
+                .await
+                .ok()
+                .and_then(|v| v.get("primary").and_then(|p| p.get("alias")).and_then(serde_json::Value::as_str).map(str::to_owned))
+        } else {
+            None
+        };
+        rec_primary
+            .as_deref()
+            .and_then(|a| installed.iter().copied().find(|m| m.get("alias").and_then(serde_json::Value::as_str) == Some(a)))
+            .unwrap_or(installed[0])
+    };
+
+    let engine_id = chosen
+        .get("engine_id")
+        .and_then(serde_json::Value::as_str)
+        .context("selected catalog entry missing engine_id")?;
+    let allow_unvalidated = chosen.get("validated").and_then(serde_json::Value::as_bool) != Some(true);
+
+    let start_resp = client
+        .post(format!("{base}/api/engine/start"))
+        .bearer_auth(&key)
+        .json(&json!({
+            "model": engine_id,
+            "allow_unvalidated_candidate": allow_unvalidated
+        }))
+        .send()
+        .await
+        .context("failed to call /api/engine/start")?;
+    if !start_resp.status().is_success() {
+        let code = start_resp.status();
+        let body = start_resp.text().await.unwrap_or_default();
+        bail!("Aether Flash failed to start {engine_id} (HTTP {code}): {body}");
+    }
+
+    // Wait up to 120s for warmup -> phase == "ready".
+    let deadline = std::time::Instant::now() + Duration::from_secs(120);
+    loop {
+        if let Ok(resp) = client
+            .get(format!("{base}/api/engine/status"))
+            .bearer_auth(&key)
+            .send()
+            .await
+        {
+            if resp.status().is_success() {
+                if let Ok(status) = resp.json::<serde_json::Value>().await {
+                    match status.get("phase").and_then(serde_json::Value::as_str) {
+                        Some("ready") => {
+                            println!("{}", serde_json::to_string_pretty(&json!({
+                                "action": "start",
+                                "already_running": false,
+                                "engine": status
+                            }))?);
+                            return Ok(());
+                        }
+                        Some("failed") => {
+                            let err = status.get("error").and_then(serde_json::Value::as_str).unwrap_or("unknown error");
+                            bail!("Aether Flash engine failed to start: {err}");
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+        if std::time::Instant::now() >= deadline {
+            bail!("Timed out waiting for Aether Flash model {engine_id} to reach ready state.");
+        }
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+}
+
+async fn run_stop(base: &str, client: &reqwest::Client) -> Result<()> {
+    if !agent_engine_control_allowed() {
+        bail!("Agent engine control is disabled in Aether Flash Settings (enable \"Allow agents to start & stop the local model\" to allow CLI start/stop).");
+    }
+    ensure_flash_running(base, client, "stop").await?;
+    let key = read_admin_api_key()?;
+    let resp = client
+        .post(format!("{base}/api/engine/stop"))
+        .bearer_auth(&key)
+        .send()
+        .await
+        .context("failed to call /api/engine/stop")?;
+    if !resp.status().is_success() {
+        let code = resp.status();
+        let body = resp.text().await.unwrap_or_default();
+        bail!("Aether Flash refused to stop engine (HTTP {code}): {body}");
+    }
+    println!("{}", serde_json::to_string_pretty(&json!({
+        "action": "stop",
+        "status": "stopped"
+    }))?);
+    Ok(())
+}
+
 async fn run_status(base: &str, client: &reqwest::Client) -> Result<()> {
     ensure_flash_running(base, client, "status").await?;
     let health = client
@@ -311,7 +518,11 @@ async fn run_status(base: &str, client: &reqwest::Client) -> Result<()> {
         .json::<serde_json::Value>()
         .await
         .context("invalid /health JSON")?;
-    let mut output = json!({ "router": base, "health": health });
+    let mut output = json!({
+        "router": base,
+        "health": health,
+        "agent_engine_control_allowed": agent_engine_control_allowed()
+    });
     let status_key = std::env::var("AETHER_FLASH_API_KEY").ok().or_else(|| {
         default_flash_support_dir()
             .ok()
@@ -383,7 +594,7 @@ async fn main() -> Result<()> {
     let mut args = std::env::args_os().skip(1);
     let subcommand = args
         .next()
-        .context("usage: aether-flash status|codex|claude|opencode|hermes|aether-pi|pi [arguments]")?;
+        .context("usage: aether-flash status|start|stop|codex|claude|opencode|hermes|aether-pi|pi [arguments]")?;
     let raw_agent = subcommand
         .to_str()
         .context("subcommand name must be UTF-8")?;
@@ -404,10 +615,16 @@ async fn main() -> Result<()> {
     if agent == "status" {
         return run_status(&base, &client).await;
     }
+    if agent == "start" {
+        return run_start(&base, &client, args.collect()).await;
+    }
+    if agent == "stop" {
+        return run_stop(&base, &client).await;
+    }
 
     anyhow::ensure!(
         matches!(agent, "codex" | "claude" | "opencode" | "hermes" | "pi"),
-        "supported commands: status, codex, claude, opencode, hermes, aether-pi"
+        "supported commands: status, start, stop, codex, claude, opencode, hermes, aether-pi"
     );
     let mut arguments: Vec<_> = args.collect();
     validate_no_override_args(agent, &arguments)?;

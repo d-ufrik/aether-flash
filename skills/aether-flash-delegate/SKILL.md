@@ -66,6 +66,7 @@ All scripts are stdlib-only Python 3 (`SKILL=~/.agents/skills/aether-flash-deleg
 | Script | Purpose | Example |
 |---|---|---|
 | `check_flash.py` | Verify Flash is running, model is ready, and report `active/max` concurrency slots | `python3 $SKILL/check_flash.py` (`--json`) |
+| `manage_flash.py` | Check engine `status`, `start` the local model on demand, or `stop` it to free RAM (uses `aether-flash` CLI; respects Settings toggle) | `python3 $SKILL/manage_flash.py start` / `stop` / `status` |
 | `init_task.py` | Scaffold `task-<id>/` with `task.md` and `dod.md` templates to fill in first | `python3 $SKILL/init_task.py --caller codex --cwd /abs/repo --title "Add parser tests"` |
 | `delegate_task.py` | Validate `task.md` + `dod.md` + concurrency cap and launch Aether Pi in background | `python3 $SKILL/delegate_task.py --start <task-id>` |
 | `list_tasks.py` | List delegated tasks (filter by `--caller` or `--status`) | `python3 $SKILL/list_tasks.py --caller codex --status running` |
@@ -79,7 +80,8 @@ All scripts are stdlib-only Python 3 (`SKILL=~/.agents/skills/aether-flash-deleg
 ## Workflow (File-First Delegation)
 
 1. **Pre-flight & capacity check:** Run `python3 $SKILL/check_flash.py`.
-   - Confirm Flash is running, a model is ready, and `available_slots >= 1`.
+   - If Flash is running but no model is started (exit `3`), you can start the default model automatically with `python3 $SKILL/manage_flash.py start` (enabled by default in Aether Flash Settings → *Allow agents to start & stop the local model*; if disabled by the user, inform them cleanly).
+   - Confirm a model is ready and `available_slots >= 1`.
    - If capacity is full (exit `4`), wait for a running task to finish before delegating another.
 2. **Initialize the task directory:** Run `init_task.py`:
    ```bash

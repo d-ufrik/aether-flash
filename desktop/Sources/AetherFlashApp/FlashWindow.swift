@@ -112,6 +112,7 @@ final class FlashAppStore: ObservableObject {
     @Published var bashCLIInstalled: Bool = ShellIntegration.isInstalled(in: .bash)
     @Published var autoInstallDelegateSkill: Bool = DelegateSkillManager.autoInstallEnabled
     @Published var delegateSkillInstalled: Bool = DelegateSkillManager.isInstalled
+    @Published var allowAgentEngineControl: Bool = true
 
     func refreshShellCLIStatus() {
         zshCLIInstalled = ShellIntegration.isInstalled(in: .zsh)
@@ -172,6 +173,37 @@ final class FlashAppStore: ObservableObject {
         self.allowLAN = router.allowLAN
         self.installedExternalAgents = Self.probeInstalledAgents()
         self.autoStartModelAlias = Self.loadAutoStartAlias(from: router.supportDir)
+        self.allowAgentEngineControl = Self.loadAgentEngineControl(from: router.supportDir)
+    }
+
+    private static func agentControlFileURL(in supportDir: URL) -> URL {
+        supportDir.appendingPathComponent("agent_control.json")
+    }
+
+    private static func loadAgentEngineControl(from supportDir: URL) -> Bool {
+        let url = agentControlFileURL(in: supportDir)
+        guard let data = try? Data(contentsOf: url),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let allowed = obj["allow_agent_engine_control"] as? Bool else {
+            return true // enabled by default
+        }
+        return allowed
+    }
+
+    func setAllowAgentEngineControl(_ enabled: Bool) {
+        allowAgentEngineControl = enabled
+        let url = Self.agentControlFileURL(in: router.supportDir)
+        let payload: [String: Any] = ["allow_agent_engine_control": enabled]
+        if let data = try? JSONSerialization.data(withJSONObject: payload, options: [.prettyPrinted]) {
+            try? data.write(to: url, options: .atomic)
+        }
+        showNotice(
+            .info,
+            enabled
+                ? "Agents can now start and stop the local model via `aether-flash start|stop`."
+                : "Agent engine control disabled (`aether-flash start|stop` blocked; `status` remains allowed).",
+            autoDismiss: true
+        )
     }
 
     private static func autoStartFileURL(in supportDir: URL) -> URL {
@@ -2723,6 +2755,21 @@ private struct FlashConsoleView: View {
                         .font(.system(size: 11))
                         .foregroundStyle(.tertiary)
                 }
+                Divider()
+                Toggle(
+                    "Allow agents to start & stop the local model",
+                    isOn: Binding(
+                        get: { store.allowAgentEngineControl },
+                        set: { store.setAllowAgentEngineControl($0) }
+                    )
+                )
+                .toggleStyle(.switch)
+                .controlSize(.small)
+                .font(.system(size: 12, weight: .medium))
+                Text("Enabled by default — lets coding agents run `aether-flash start`, `aether-flash stop`, and `aether-flash status` (via `manage_flash.py`) to wake the model before delegating or free RAM when done.")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             .padding(14)
             .flashSurface()
@@ -2826,18 +2873,6 @@ private struct FlashConsoleView: View {
                 factRow("Active runtime", value: store.enginePackages?.activeVersion ?? "Bundled runtime")
                 if let prev = store.enginePackages?.previousVersion {
                     factRow("Previous version", value: prev)
-                }
-                Divider()
-                HStack {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Admin API Key").font(.system(size: 12, weight: .medium))
-                        Text("Only needed for advanced scripts calling Flash’s management API directly.")
-                            .font(.system(size: 11)).foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    Button("Copy Admin Key") { store.copyAdminKey() }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
                 }
             }
             .padding(14)
