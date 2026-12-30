@@ -2,6 +2,10 @@
 
 All notable changes to **Aether Flash** are documented in this file.
 
+## [0.6.20] — 2026-12-29
+- **Simplified Terminal CLI setup:** Replaced the three shell install buttons in **Settings → Terminal CLI** (and Overview / Quick-Start Cheatsheet) with a single **Configure Terminal** button — **Reconfigure Terminal** once installed — that configures `~/.zshrc` and `~/.bashrc` in one click, with a clearer explanation of what it does.
+- **Quick-Start Cheatsheet setup hint:** Added a one-time setup note and a discrete **Settings →** link in **01 · Standalone** that navigates to **Settings** and highlights **Terminal CLI** with an accent border ring for 3.5 seconds; fixed `$ aether-flash aether-pi` command line wrapping.
+
 ## [0.6.19] — 2026-12-29
 - **Paginated `Agents → Tasks` list:** Shows 8 tasks per page with `Previous` / `Next` controls and `Showing X–Y of N` so large task histories never cause infinite scrolling.
 - **Clickable Task IDs in `Usage → Recent Traces`:** Added `task_id` tagging via `x-aether-task-id` (`0005_trace_task_id.sql`, concurrency-safe per-task `pi-agent` dir) plus a clickable **Task** pill in Recent Traces (with timestamp-window fallback for historical `flash-pi` traces) that jumps straight to that task in **Agents → Tasks**.
