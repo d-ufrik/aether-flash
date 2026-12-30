@@ -205,6 +205,31 @@ final class DelegatedTasksStore: ObservableObject {
         NSWorkspace.shared.activateFileViewerSelecting([task.taskDir])
     }
 
+    func revealTasksRootInFinder() {
+        let fm = FileManager.default
+        if !fm.fileExists(atPath: Self.tasksRoot.path) {
+            try? fm.createDirectory(at: Self.tasksRoot, withIntermediateDirectories: true)
+        }
+        NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: Self.tasksRoot.path)
+    }
+
+    /// Removes all finished/stopped/failed delegated task folders, preserving any active/running tasks.
+    @discardableResult
+    func clearFinishedTasks() -> Int {
+        let fm = FileManager.default
+        var removed = 0
+        for task in tasks where !task.isActive {
+            do {
+                try fm.removeItem(at: task.taskDir)
+                removed += 1
+            } catch {
+                // Best-effort per directory
+            }
+        }
+        refresh()
+        return removed
+    }
+
     private func markStopped(taskDir: URL) {
         let metaURL = taskDir.appendingPathComponent("meta.json")
         guard let data = try? Data(contentsOf: metaURL),

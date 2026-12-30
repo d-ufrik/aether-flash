@@ -414,6 +414,57 @@ final class FlashAppStore: ObservableObject {
         }
     }
 
+    func deleteModel(_ item: CatalogModel) async {
+        guard !modelActionInProgress else { return }
+        modelActionInProgress = true
+        defer { modelActionInProgress = false }
+        do {
+            try await client.deleteModel(item.alias)
+            if autoStartModelAlias == item.alias {
+                setAutoStartModel(item, enabled: false)
+            }
+            showNotice(.success, "Deleted \(Self.displayName(for: item)) (\(Self.quantLabel(for: item))).", autoDismiss: true)
+            await refresh(forceAll: true)
+        } catch {
+            showNotice(.error, "Could not delete model: \(error.localizedDescription)")
+        }
+    }
+
+    func clearAllInstalledModels() async {
+        guard !modelActionInProgress else { return }
+        modelActionInProgress = true
+        defer { modelActionInProgress = false }
+        let activeEngineId = engine?.model
+        let activeRunning = ["starting", "ready", "recovering"].contains(engine?.phase ?? "")
+        let installed = catalog.filter { $0.installed == true }
+        var removed = 0
+        var skippedActive = 0
+        var lastError: String?
+        for item in installed {
+            if activeRunning && activeEngineId == item.engineId {
+                skippedActive += 1
+                continue
+            }
+            do {
+                try await client.deleteModel(item.alias)
+                if autoStartModelAlias == item.alias {
+                    setAutoStartModel(item, enabled: false)
+                }
+                removed += 1
+            } catch {
+                lastError = error.localizedDescription
+            }
+        }
+        await refresh(forceAll: true)
+        if let err = lastError, removed == 0 {
+            showNotice(.error, "Could not clear models: \(err)")
+        } else if skippedActive > 0 {
+            showNotice(.info, "Deleted \(removed) model(s). Stop the running model first to remove it as well.", autoDismiss: true)
+        } else {
+            showNotice(.success, "Deleted \(removed) downloaded model(s).", autoDismiss: true)
+        }
+    }
+
     func startModel(_ model: CatalogModel) async {
         guard !modelActionInProgress else { return }
         modelActionInProgress = true
@@ -826,11 +877,42 @@ private struct FlashConsoleView: View {
     @State private var taskPage: Int = 0
     @State private var selectedVariantByFamily: [String: String] = [:]
     @State private var pendingSwitchModel: CatalogModel?
+    @State private var pendingDeleteModel: CatalogModel?
     @State private var confirmingStopModel = false
     @State private var confirmingClearTraces = false
+    @State private var confirmingClearTasks = false
+    @State private var confirmingClearModels = false
     @State private var showingQuickStartCheatsheet = false
 
     var body: some View {
+        consoleDialogs
+            .sheet(isPresented: Binding(
+                get: { store.pendingLaunchAgent != nil },
+                set: { if !$0 && !store.isStartingForLaunch { store.pendingLaunchAgent = nil } }
+            )) {
+                if let agent = store.pendingLaunchAgent {
+                    startModelToLaunchSheet(agent: agent)
+                }
+            }
+            .sheet(isPresented: Binding(
+                get: { store.showFirstRunDownloadSheet && store.pendingLaunchAgent == nil },
+                set: { presented in
+                    if !presented {
+                        store.showFirstRunDownloadSheet = false
+                        store.markFirstRunOnboardingSeen()
+                    }
+                }
+            )) {
+                if let model = store.preferredModelToDownload {
+                    firstRunDownloadSheet(model: model)
+                }
+            }
+            .sheet(isPresented: $showingQuickStartCheatsheet) {
+                quickStartCheatsheetSheet
+            }
+    }
+
+    private var consoleDialogs: some View {
         VStack(spacing: 0) {
             unifiedHeader
             if store.page == .agents {
@@ -901,29 +983,38 @@ private struct FlashConsoleView: View {
         } message: {
             Text("Flash can stop the model when it has no active requests.")
         }
-        .sheet(isPresented: Binding(
-            get: { store.pendingLaunchAgent != nil },
-            set: { if !$0 && !store.isStartingForLaunch { store.pendingLaunchAgent = nil } }
-        )) {
-            if let agent = store.pendingLaunchAgent {
-                startModelToLaunchSheet(agent: agent)
+        .confirmationDialog(
+            "Delete downloaded model?",
+            isPresented: Binding(
+                get: { pendingDeleteModel != nil },
+                set: { if !$0 { pendingDeleteModel = nil } }
+            ),
+            presenting: pendingDeleteModel
+        ) { target in
+            Button("Delete \(target.family) (\(FlashAppStore.quantLabel(for: target)))", role: .destructive) {
+                pendingDeleteModel = nil
+                Task { await store.deleteModel(target) }
             }
+            Button("Cancel", role: .cancel) { pendingDeleteModel = nil }
+        } message: { target in
+            Text("This removes the local model files for \(target.family) (\(FlashAppStore.quantLabel(for: target))) from disk. You can re-download it later from Models.")
         }
-        .sheet(isPresented: Binding(
-            get: { store.showFirstRunDownloadSheet && store.pendingLaunchAgent == nil },
-            set: { presented in
-                if !presented {
-                    store.showFirstRunDownloadSheet = false
-                    store.markFirstRunOnboardingSeen()
-                }
+        .confirmationDialog("Clear finished tasks?", isPresented: $confirmingClearTasks) {
+            Button("Clear Finished Tasks", role: .destructive) {
+                let removed = delegatedTasks.clearFinishedTasks()
+                store.showNotice(.success, "Cleared \(removed) finished task session(s) from ~/.local/aether-flash.", autoDismiss: true)
             }
-        )) {
-            if let model = store.preferredModelToDownload {
-                firstRunDownloadSheet(model: model)
-            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Deletes all completed, stopped, and failed task folders in ~/.local/aether-flash (including logs, sessions, and artifacts). Currently running tasks are preserved.")
         }
-        .sheet(isPresented: $showingQuickStartCheatsheet) {
-            quickStartCheatsheetSheet
+        .confirmationDialog("Delete all downloaded models?", isPresented: $confirmingClearModels) {
+            Button("Delete Downloaded Models", role: .destructive) {
+                Task { await store.clearAllInstalledModels() }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Removes all downloaded local models from your Model Storage folder to free disk space. Any currently running model will be skipped until stopped.")
         }
         .confirmationDialog(
             "Clear raw request traces?",
@@ -1525,7 +1616,7 @@ private struct FlashConsoleView: View {
                         store.installShellCLI(profiles: [.zsh])
                     }
                     .buttonStyle(.borderedProminent)
-                    .tint(Color(nsColor: .systemOrange))
+                    .tint(Color(nsColor: .controlAccentColor))
                     .controlSize(.small)
                 }
                 .padding(.horizontal, 12)
@@ -1561,7 +1652,7 @@ private struct FlashConsoleView: View {
                         } else {
                             Button("Choose Model") { store.page = .models }
                                 .buttonStyle(.borderedProminent)
-                                .tint(Color(nsColor: .systemOrange))
+                                .tint(Color(nsColor: .controlAccentColor))
                         }
                         Button {
                             Task { await store.launchAgentInTerminal("pi") }
@@ -1782,17 +1873,31 @@ private struct FlashConsoleView: View {
                     if item.installed == true {
                         let startTitle = isRunning ? "Running" : (isActiveOrStarting ? "Starting…" : "Run Model")
                         VStack(alignment: .trailing, spacing: 5) {
-                            Button(startTitle) {
-                                if let active = store.engine?.model, active != item.engineId,
-                                   ["starting", "ready", "recovering"].contains(store.engine?.phase ?? "") {
-                                    pendingSwitchModel = item
-                                } else {
-                                    Task { await store.startModel(item) }
+                            HStack(spacing: 6) {
+                                if !isActiveOrStarting {
+                                    Button(role: .destructive) {
+                                        pendingDeleteModel = item
+                                    } label: {
+                                        Image(systemName: "trash")
+                                            .font(.system(size: 11.5))
+                                    }
+                                    .buttonStyle(.bordered)
+                                    .controlSize(.small)
+                                    .disabled(store.modelActionInProgress)
+                                    .help("Delete \(item.family) (\(FlashAppStore.quantLabel(for: item))) from disk")
                                 }
+                                Button(startTitle) {
+                                    if let active = store.engine?.model, active != item.engineId,
+                                       ["starting", "ready", "recovering"].contains(store.engine?.phase ?? "") {
+                                        pendingSwitchModel = item
+                                    } else {
+                                        Task { await store.startModel(item) }
+                                    }
+                                }
+                                .buttonStyle(.borderedProminent)
+                                .tint(Color(nsColor: .controlAccentColor))
+                                .disabled(isActiveOrStarting || store.modelActionInProgress)
                             }
-                            .buttonStyle(.borderedProminent)
-                            .tint(Color(nsColor: .systemOrange))
-                            .disabled(isActiveOrStarting || store.modelActionInProgress)
 
                             if isActiveOrStarting {
                                 HStack(spacing: 4) {
@@ -2266,7 +2371,7 @@ private struct FlashConsoleView: View {
                     Label("Launch Aether Pi", systemImage: "terminal")
                 }
                 .buttonStyle(.borderedProminent)
-                .tint(Color(nsColor: .systemOrange))
+                .tint(Color(nsColor: .controlAccentColor))
                 .disabled(store.isPreparingCommand)
             }
             .padding(14)
@@ -2448,7 +2553,7 @@ private struct FlashConsoleView: View {
                             Label("Launch Aether Pi", systemImage: "terminal")
                         }
                         .buttonStyle(.borderedProminent)
-                        .tint(Color(nsColor: .systemOrange))
+                        .tint(Color(nsColor: .controlAccentColor))
                         .disabled(store.isPreparingCommand)
 
                         Button {
@@ -2558,7 +2663,7 @@ private struct FlashConsoleView: View {
                         store.installShellCLI(profiles: [.zsh])
                     }
                     .buttonStyle(.borderedProminent)
-                    .tint(Color(nsColor: .systemOrange))
+                    .tint(Color(nsColor: .controlAccentColor))
                     .controlSize(.small)
 
                     Button(store.bashCLIInstalled ? "Update ~/.bashrc" : "Install in ~/.bashrc") {
@@ -2625,14 +2730,67 @@ private struct FlashConsoleView: View {
             .flashSurface()
 
             VStack(alignment: .leading, spacing: 10) {
-                sectionHeading("Model Storage", trailing: "VISIBLE FOLDER")
+                let installedCount = store.catalog.filter { $0.installed == true }.count
+                sectionHeading("Model Storage", trailing: "\(installedCount) INSTALLED")
                 HStack(spacing: 8) {
                     TextField("/Users/you/Aether Flash Models", text: $store.modelDirectory)
                         .textFieldStyle(.roundedBorder)
                     Button("Choose…") { chooseDirectory() }.buttonStyle(.bordered)
+                    Button("Reveal") {
+                        let path = store.modelDirectory.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if !path.isEmpty {
+                            NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: path)
+                        }
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(store.modelDirectory.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .help("Open Model Storage folder in Finder")
                 }
-                Text("Models live in a visible folder outside ~/.cache/huggingface. Changing this path applies after restarting Flash; existing files are not moved.")
-                    .font(.system(size: 11.5)).foregroundStyle(.secondary)
+                HStack {
+                    Text("Models live in a visible folder outside ~/.cache/huggingface. Changing this path applies after restarting Flash; existing files are not moved.")
+                        .font(.system(size: 11.5)).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 10)
+                    Button("Clear Models…", role: .destructive) {
+                        confirmingClearModels = true
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(installedCount == 0 || store.modelActionInProgress)
+                    .help("Delete all downloaded local models from disk")
+                }
+            }
+            .padding(14)
+            .flashSurface()
+
+            VStack(alignment: .leading, spacing: 10) {
+                let finishedCount = delegatedTasks.tasks.filter { !$0.isActive }.count
+                sectionHeading("Tasks & Sessions Storage", trailing: "\(delegatedTasks.tasks.count) STORED")
+                HStack(spacing: 8) {
+                    Text(DelegatedTasksStore.tasksRoot.path)
+                        .font(.system(size: 11.5, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .textSelection(.enabled)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    Spacer()
+                    Button("Reveal in Finder") {
+                        delegatedTasks.revealTasksRootInFinder()
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    Button("Clear Tasks…", role: .destructive) {
+                        confirmingClearTasks = true
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(finishedCount == 0)
+                    .help("Delete all completed, stopped, and failed task folders (preserves active tasks)")
+                }
+                Text("Each delegated background task stores its task.md, dod.md, progress.md, result.md, artifacts/, and isolated Aether Pi session here.")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             .padding(14)
             .flashSurface()
@@ -2700,7 +2858,7 @@ private struct FlashConsoleView: View {
                 .buttonStyle(.bordered)
             Button("Save Settings") { Task { await store.saveSettings() } }
                 .buttonStyle(.borderedProminent)
-                .tint(Color(nsColor: .systemOrange))
+                .tint(Color(nsColor: .controlAccentColor))
         }
         .padding(.horizontal, 24)
         .padding(.vertical, 12)
@@ -2784,7 +2942,7 @@ private struct FlashConsoleView: View {
                         Label(store.isStartingForLaunch ? "Starting…" : "Start Model & Launch \(agentName)", systemImage: "bolt.fill")
                     }
                     .buttonStyle(.borderedProminent)
-                    .tint(Color(nsColor: .systemOrange))
+                    .tint(Color(nsColor: .controlAccentColor))
                     .disabled(store.isStartingForLaunch)
                 }
             } else {
@@ -2808,7 +2966,7 @@ private struct FlashConsoleView: View {
                             Label("Download \(rec.family) (\(FlashAppStore.quantLabel(for: rec)))", systemImage: "arrow.down.circle")
                         }
                         .buttonStyle(.borderedProminent)
-                        .tint(Color(nsColor: .systemOrange))
+                        .tint(Color(nsColor: .controlAccentColor))
                     }
                 }
             }
@@ -2945,7 +3103,7 @@ private struct FlashConsoleView: View {
                     Label("Download \(model.family)", systemImage: "arrow.down.circle.fill")
                 }
                 .buttonStyle(.borderedProminent)
-                .tint(Color(nsColor: .systemOrange))
+                .tint(Color(nsColor: .controlAccentColor))
             }
         }
         .padding(20)
@@ -3056,7 +3214,7 @@ private struct FlashConsoleView: View {
                         store.installShellCLI(profiles: [.zsh])
                     }
                     .buttonStyle(.borderedProminent)
-                    .tint(Color(nsColor: .systemOrange))
+                    .tint(Color(nsColor: .controlAccentColor))
                     .controlSize(.small)
                 }
                 Spacer()

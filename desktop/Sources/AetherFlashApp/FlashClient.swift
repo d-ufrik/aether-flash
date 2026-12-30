@@ -418,6 +418,10 @@ final class FlashClient {
         _ = try await data(path: "api/models/downloads/\(alias)/cancel", method: "POST")
     }
 
+    func deleteModel(_ alias: String) async throws {
+        _ = try await data(path: "api/models/\(alias)", method: "DELETE")
+    }
+
     func settings() async throws -> FlashSettings {
         try JSONDecoder().decode(FlashSettings.self, from: await data(path: "api/settings"))
     }

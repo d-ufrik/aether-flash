@@ -144,7 +144,7 @@ struct MenubarPopoverView: View {
                 .padding(.vertical, 8)
                 .background(
                     RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(Color.orange)
+                        .fill(Color(nsColor: .controlAccentColor))
                 )
             }
             .buttonStyle(.plain)
