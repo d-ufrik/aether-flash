@@ -828,6 +828,7 @@ private struct FlashConsoleView: View {
     @State private var pendingSwitchModel: CatalogModel?
     @State private var confirmingStopModel = false
     @State private var confirmingClearTraces = false
+    @State private var showingQuickStartCheatsheet = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -921,6 +922,9 @@ private struct FlashConsoleView: View {
                 firstRunDownloadSheet(model: model)
             }
         }
+        .sheet(isPresented: $showingQuickStartCheatsheet) {
+            quickStartCheatsheetSheet
+        }
         .confirmationDialog(
             "Clear raw request traces?",
             isPresented: $confirmingClearTraces
@@ -995,6 +999,11 @@ private struct FlashConsoleView: View {
                                 Circle()
                                     .fill(Color(nsColor: .systemGreen))
                                     .frame(width: 5, height: 5)
+                            } else if page == .settings && !store.zshCLIInstalled && !store.bashCLIInstalled {
+                                Circle()
+                                    .fill(Color(nsColor: .systemOrange))
+                                    .frame(width: 6, height: 6)
+                                    .help("Terminal CLI is not installed yet — click Settings to install")
                             }
                         }
                         .foregroundStyle(active ? Color.primary : Color.secondary)
@@ -1029,6 +1038,15 @@ private struct FlashConsoleView: View {
             .padding(.vertical, 3.5)
             .background(Color(nsColor: .controlBackgroundColor), in: Capsule())
             .overlay(Capsule().strokeBorder(Color(nsColor: .separatorColor).opacity(0.5), lineWidth: 1))
+
+            Button { showingQuickStartCheatsheet = true } label: {
+                Image(systemName: "questionmark.circle")
+                    .font(.system(size: 11.5, weight: .medium))
+                    .frame(width: 22, height: 22)
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .help("Quick-Start Cheatsheet")
 
             Button { Task { await store.refresh(forceAll: true) } } label: {
                 Image(systemName: "arrow.clockwise")
@@ -1487,6 +1505,34 @@ private struct FlashConsoleView: View {
     // MARK: - Overview (Operational Cockpit)
     private var overviewPage: some View {
         VStack(alignment: .leading, spacing: 12) {
+            if !store.zshCLIInstalled && !store.bashCLIInstalled {
+                HStack(spacing: 10) {
+                    Circle()
+                        .fill(Color(nsColor: .systemOrange))
+                        .frame(width: 7, height: 7)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Terminal CLI not installed yet")
+                            .font(.system(size: 12, weight: .semibold))
+                        Text("Install `aether-flash` in your shell profile to run `aether-flash codex`, `claude`, `hermes`, or `aether-pi` from any terminal.")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 8)
+                    Button("Cheatsheet") { showingQuickStartCheatsheet = true }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    Button("Install in ~/.zshrc") {
+                        store.installShellCLI(profiles: [.zsh])
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(Color(nsColor: .systemOrange))
+                    .controlSize(.small)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 9)
+                .flashTableSurface(subtle: true)
+            }
+
             // Primary Hero Panel: Active Model & Quick Actions
             VStack(alignment: .leading, spacing: 12) {
                 sectionHeading("Inference Engine", trailing: store.engine?.phase.uppercased() ?? "CONNECTING")
@@ -2904,6 +2950,150 @@ private struct FlashConsoleView: View {
         }
         .padding(20)
         .frame(width: 490)
+    }
+
+    private var quickStartCheatsheetSheet: some View {
+        let cliInstalled = store.zshCLIInstalled || store.bashCLIInstalled
+        return VStack(alignment: .leading, spacing: 16) {
+            HStack(spacing: 12) {
+                if let icon = NSApp.applicationIconImage {
+                    Image(nsImage: icon)
+                        .resizable()
+                        .frame(width: 38, height: 38)
+                        .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Aether Flash Quick-Start Cheatsheet")
+                        .font(.system(size: 15.5, weight: .semibold))
+                    Text("Two ways to work with your local Apple Silicon model — no per-token fees.")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+            }
+
+            HStack(alignment: .top, spacing: 0) {
+                // Mode 01: Standalone
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(spacing: 6) {
+                        Text("01 · STANDALONE")
+                            .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                            .foregroundStyle(Color(nsColor: .systemGreen))
+                        Spacer()
+                        pill("No Per-Token Fees", tint: Color(nsColor: .systemGreen))
+                    }
+                    Text("Local Coding Agent")
+                        .font(.system(size: 14, weight: .semibold))
+                    Text("Use built-in Aether Pi in Agents → Terminal, or run your existing CLI agents on Flash’s shared local engine:")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    VStack(alignment: .leading, spacing: 5) {
+                        cheatsheetCodeRow("aether-flash aether-pi", note: "built-in agent (/cd <path>)")
+                        cheatsheetCodeRow("aether-flash codex", note: "Codex CLI")
+                        cheatsheetCodeRow("aether-flash claude", note: "Claude Code")
+                        cheatsheetCodeRow("aether-flash hermes", note: "Hermes Agent")
+                        cheatsheetCodeRow("aether-flash opencode", note: "OpenCode")
+                    }
+                    .padding(9)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color.black.opacity(0.28), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                }
+                .padding(14)
+                .frame(maxWidth: .infinity, alignment: .topLeading)
+
+                verticalHairline
+
+                // Mode 02: Background Teammate
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(spacing: 6) {
+                        Text("02 · TEAMMATE")
+                            .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                            .foregroundStyle(Color(nsColor: .systemOrange))
+                        Spacer()
+                        pill("Maximize Paid Plans", tint: Color(nsColor: .systemOrange))
+                    }
+                    Text("Support for Cloud Agents")
+                        .font(.system(size: 14, weight: .semibold))
+                    Text("In Antigravity (agy), Claude Code, Codex, Cursor, OpenCode, or Hermes, just ask in plain English:")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        cheatsheetPromptRow("“Ask Aether Flash to write unit tests for src/auth/.”")
+                        cheatsheetPromptRow("“Tell Aether Flash to explore src/api/ in read-only mode.”")
+                        cheatsheetPromptRow("“Check my Aether Flash tasks.”")
+                        cheatsheetPromptRow("“Stop all running Aether Flash tasks.”")
+                    }
+                    .padding(9)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color.black.opacity(0.28), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+
+                    Text("Best results: delegate short, reachable slices (1–5 files), verify, then delegate the next. Track live progress in the menu bar (⚡ 1) and Agents → Tasks.")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(14)
+                .frame(maxWidth: .infinity, alignment: .topLeading)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .flashTableSurface()
+
+            HStack(spacing: 10) {
+                HStack(spacing: 6) {
+                    Circle()
+                        .fill(cliInstalled ? Color(nsColor: .systemGreen) : Color(nsColor: .systemOrange))
+                        .frame(width: 7, height: 7)
+                    Text(cliInstalled ? "Terminal CLI installed" : "Terminal CLI not installed yet")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(.secondary)
+                }
+                if !cliInstalled {
+                    Button("Install in ~/.zshrc") {
+                        store.installShellCLI(profiles: [.zsh])
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(Color(nsColor: .systemOrange))
+                    .controlSize(.small)
+                }
+                Spacer()
+                Button("Done") {
+                    showingQuickStartCheatsheet = false
+                }
+                .buttonStyle(.bordered)
+                .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(20)
+        .frame(width: 680)
+    }
+
+    private func cheatsheetCodeRow(_ cmd: String, note: String) -> some View {
+        HStack(spacing: 6) {
+            Text("$ \(cmd)")
+                .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                .foregroundStyle(Color(nsColor: .systemOrange))
+            Spacer(minLength: 4)
+            Text(note)
+                .font(.system(size: 10, design: .monospaced))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+        }
+    }
+
+    private func cheatsheetPromptRow(_ prompt: String) -> some View {
+        HStack(alignment: .top, spacing: 5) {
+            Text("›")
+                .font(.system(size: 11, weight: .bold, design: .monospaced))
+                .foregroundStyle(Color(nsColor: .systemOrange))
+            Text(prompt)
+                .font(.system(size: 10.5, design: .monospaced))
+                .foregroundStyle(.primary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
     }
 
     // MARK: - Shared Helpers
