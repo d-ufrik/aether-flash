@@ -823,6 +823,7 @@ private struct FlashConsoleView: View {
     @State private var expandedModelID: String?
     @State private var expandedTaskID: String?
     @State private var taskFilter: String = "all"
+    @State private var taskPage: Int = 0
     @State private var selectedVariantByFamily: [String: String] = [:]
     @State private var pendingSwitchModel: CatalogModel?
     @State private var confirmingStopModel = false
@@ -1204,6 +1205,13 @@ private struct FlashConsoleView: View {
             }
         }()
 
+        let pageSize = 8
+        let totalPages = max(1, (filtered.count + pageSize - 1) / pageSize)
+        let currentPage = min(max(taskPage, 0), totalPages - 1)
+        let startIndex = currentPage * pageSize
+        let endIndex = min(startIndex + pageSize, filtered.count)
+        let pageItems = startIndex < endIndex ? Array(filtered[startIndex..<endIndex]) : []
+
         return VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 0) {
                 metricCell(
@@ -1259,15 +1267,44 @@ private struct FlashConsoleView: View {
                 .flashTableSurface(subtle: true)
             } else {
                 VStack(alignment: .leading, spacing: 0) {
-                    ForEach(Array(filtered.enumerated()), id: \.element.id) { index, task in
+                    ForEach(Array(pageItems.enumerated()), id: \.element.id) { index, task in
                         if index > 0 { hairline }
                         delegatedTaskRow(task)
+                    }
+                    if totalPages > 1 {
+                        hairline
+                        HStack(spacing: 10) {
+                            Text("Showing \(startIndex + 1)–\(endIndex) of \(filtered.count)")
+                                .font(.system(size: 11, design: .monospaced))
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            Text("Page \(currentPage + 1) / \(totalPages)")
+                                .font(.system(size: 11, weight: .medium, design: .monospaced))
+                                .foregroundStyle(.secondary)
+                            Button("Previous") {
+                                taskPage = max(0, currentPage - 1)
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                            .disabled(currentPage == 0)
+                            Button("Next") {
+                                taskPage = min(totalPages - 1, currentPage + 1)
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                            .disabled(currentPage >= totalPages - 1)
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
                     }
                 }
                 .flashTableSurface()
             }
 
             delegationExamplePromptsSection
+        }
+        .onChange(of: taskFilter) { _, _ in
+            taskPage = 0
         }
         .onAppear { delegatedTasks.refresh() }
     }
