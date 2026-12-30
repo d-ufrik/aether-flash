@@ -2,6 +2,13 @@
 
 All notable changes to **Aether Flash** are documented in this file.
 
+## [0.6.19] — 2026-12-29
+- **Paginated `Agents → Tasks` list:** Shows 8 tasks per page with `Previous` / `Next` controls and `Showing X–Y of N` so large task histories never cause infinite scrolling.
+- **Clickable Task IDs in `Usage → Recent Traces`:** Added `task_id` tagging via `x-aether-task-id` (`0005_trace_task_id.sql`, concurrency-safe per-task `pi-agent` dir) plus a clickable **Task** pill in Recent Traces (with timestamp-window fallback for historical `flash-pi` traces) that jumps straight to that task in **Agents → Tasks**.
+- **Terminal CLI reminder & built-in Quick-Start Cheatsheet:** Shows a subtle orange dot on **Settings** (and a 1-click install banner on **Overview**) until the `aether-flash` shell CLI is installed, plus a **`?`** header button opening a 2-column Quick-Start Cheatsheet.
+- **Tasks & Models storage cleanup (with confirmation dialogs):** Added **Tasks & Sessions Storage** (`~/.local/aether-flash`, Reveal in Finder, **Clear Tasks…**) and **Model deletion** (per-model delete button in **Models** + Reveal / **Clear Models…** in **Settings**).
+- **Native accent primary buttons:** Replaced warning-orange primary buttons (`Open Aether Flash…`, `Run Model`, etc.) with crisp native macOS accent styling (`controlAccentColor`) for better contrast and legibility.
+
 ## [0.6.18] — 2026-12-28
 - **Consistent centered `Agents` sub-navigation bar:** Moved `Tasks | Tools | Terminal` into a persistent, centered bar directly beneath the main header across all three `Agents` views (no longer jumping or crowding the `Terminal` toolbar), and added comfortable top spacing above the `Agents` heading.
 
