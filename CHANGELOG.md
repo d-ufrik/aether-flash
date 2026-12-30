@@ -2,6 +2,10 @@
 
 All notable changes to **Aether Flash** are documented in this file.
 
+## [0.6.22] — 2026-12-29
+- **Per-quantization model deletion in Models → Details (`FlashWindow.swift`):** Added a discrete trashcan button directly inside each installed quantization pill in expanded model details (with confirmation dialog; disabled with tooltip while that exact quantization is running) so users can remove individual downloaded quantizations instead of clearing all models.
+- **Per-task session deletion in Agents → Tasks (`DelegatedTasksStore.swift`, `FlashWindow.swift`):** Added a discrete trashcan button (with confirmation dialog) on each finished/stopped/failed task row to remove individual task folders from `~/.local/aether-flash`.
+
 ## [0.6.21] — 2026-12-29
 - **Agent engine lifecycle control:** `aether-flash start|stop|status` CLI commands plus a bundled `manage_flash.py` helper — enabled by default with an opt-out toggle in **Settings → Agent Delegation Skill** (*"Allow agents to start & stop the local model"*) — let coding agents wake the local model on demand before delegating or stop it to free RAM.
 - **Removed unused `Admin API Key` / `Copy Admin Key` row** from **Settings → Splash Engine & Advanced**.
