@@ -1565,7 +1565,7 @@ private struct FlashConsoleView: View {
                             .font(.system(size: 10.5, design: .monospaced))
                             .foregroundStyle(.secondary)
                         if let created = task.createdAt {
-                            Text(created.replacingOccurrences(of: "T", with: " ").replacingOccurrences(of: "Z", with: " UTC"))
+                            Text(FlashDateFormatter.localTimestamp(created))
                                 .font(.system(size: 10.5, design: .monospaced))
                                 .foregroundStyle(.tertiary)
                         }
@@ -2179,7 +2179,7 @@ private struct FlashConsoleView: View {
             .flashTableSurface()
 
             VStack(alignment: .leading, spacing: 10) {
-                sectionHeading("Hourly Activity", trailing: "LATEST 36 ACTIVE HOURS · UTC")
+                sectionHeading("Hourly Activity", trailing: "LATEST 36 ACTIVE HOURS · \(FlashDateFormatter.localTimeZoneAbbreviation.uppercased())")
                 if store.series.isEmpty {
                     emptyLine("Activity appears after coding agents send requests through Flash.")
                 } else {
@@ -2195,7 +2195,7 @@ private struct FlashConsoleView: View {
                             AxisGridLine().foregroundStyle(Color(nsColor: .separatorColor).opacity(0.3))
                             AxisValueLabel {
                                 if let hour = value.as(String.self) {
-                                    Text(String(hour.dropFirst(5).prefix(11)).replacingOccurrences(of: "T", with: " "))
+                                    Text(FlashDateFormatter.localHourBucket(hour))
                                         .font(.system(size: 10.5, design: .monospaced))
                                 }
                             }
@@ -2239,7 +2239,7 @@ private struct FlashConsoleView: View {
                 // Explicit column headers
                 HStack(spacing: 10) {
                     Spacer().frame(width: 14)
-                    Text("Time (UTC)").frame(width: 138, alignment: .leading)
+                    Text("Time (\(FlashDateFormatter.localTimeZoneAbbreviation))").frame(width: 138, alignment: .leading)
                     Text("Client").frame(width: 72, alignment: .leading)
                     Text("Task").frame(width: 122, alignment: .leading)
                     Text("Model").frame(maxWidth: .infinity, alignment: .leading)
@@ -2337,7 +2337,7 @@ private struct FlashConsoleView: View {
                         Image(systemName: expanded ? "chevron.down" : "chevron.right")
                             .font(.system(size: 10, weight: .semibold)).foregroundStyle(.tertiary)
                             .frame(width: 14)
-                        Text(String(trace.startedAt.prefix(19).replacingOccurrences(of: "T", with: " ")))
+                        Text(FlashDateFormatter.localTimestamp(trace.startedAt))
                             .font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary)
                             .frame(width: 138, alignment: .leading)
                         Text(trace.client ?? "—")
@@ -3541,6 +3541,53 @@ private struct FlashConsoleView: View {
     private func speed(_ value: Double?) -> String {
         guard let value, value > 0 else { return "—" }
         return String(format: "%.1f tok/s", value)
+    }
+}
+
+private enum FlashDateFormatter {
+    static var localTimeZoneAbbreviation: String {
+        TimeZone.current.abbreviation() ?? "Local"
+    }
+
+    static func parseUTC(_ raw: String) -> Date? {
+        let isoFrac = ISO8601DateFormatter()
+        isoFrac.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let date = isoFrac.date(from: raw) { return date }
+
+        let iso = ISO8601DateFormatter()
+        iso.formatOptions = [.withInternetDateTime]
+        if let date = iso.date(from: raw) { return date }
+
+        let fallback = DateFormatter()
+        fallback.locale = Locale(identifier: "en_US_POSIX")
+        fallback.timeZone = TimeZone(secondsFromGMT: 0)
+        fallback.dateFormat = "yyyy-MM-dd HH:mm:ss"
+        if let date = fallback.date(from: String(raw.prefix(19)).replacingOccurrences(of: "T", with: " ")) {
+            return date
+        }
+        return nil
+    }
+
+    static func localTimestamp(_ raw: String) -> String {
+        guard let date = parseUTC(raw) else {
+            return String(raw.prefix(19)).replacingOccurrences(of: "T", with: " ")
+        }
+        let fmt = DateFormatter()
+        fmt.locale = Locale(identifier: "en_US_POSIX")
+        fmt.timeZone = .current
+        fmt.dateFormat = "yyyy-MM-dd HH:mm:ss"
+        return fmt.string(from: date)
+    }
+
+    static func localHourBucket(_ raw: String) -> String {
+        guard let date = parseUTC(raw) else {
+            return String(raw.dropFirst(5).prefix(11)).replacingOccurrences(of: "T", with: " ")
+        }
+        let fmt = DateFormatter()
+        fmt.locale = Locale(identifier: "en_US_POSIX")
+        fmt.timeZone = .current
+        fmt.dateFormat = "MM-dd HH:mm"
+        return fmt.string(from: date)
     }
 }
 
