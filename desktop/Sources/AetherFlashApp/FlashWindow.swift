@@ -883,6 +883,7 @@ private struct FlashConsoleView: View {
     @State private var confirmingClearTasks = false
     @State private var confirmingClearModels = false
     @State private var showingQuickStartCheatsheet = false
+    @State private var highlightTerminalCLISection = false
 
     var body: some View {
         consoleDialogs
@@ -1612,8 +1613,8 @@ private struct FlashConsoleView: View {
                     Button("Cheatsheet") { showingQuickStartCheatsheet = true }
                         .buttonStyle(.bordered)
                         .controlSize(.small)
-                    Button("Install in ~/.zshrc") {
-                        store.installShellCLI(profiles: [.zsh])
+                    Button("Configure Terminal") {
+                        store.installShellCLI(profiles: [.zsh, .bash])
                     }
                     .buttonStyle(.borderedProminent)
                     .tint(Color(nsColor: .controlAccentColor))
@@ -2654,33 +2655,22 @@ private struct FlashConsoleView: View {
                     "Terminal CLI",
                     trailing: (store.zshCLIInstalled || store.bashCLIInstalled) ? "INSTALLED" : "NOT INSTALLED"
                 )
-                Text("Run `aether-flash codex`, `aether-flash claude`, `aether-flash hermes`, or `aether-flash aether-pi` from any terminal without environment variables. Automatically discovers Flash and warns clearly if Flash is not running.")
+                Text("Adds the `aether-flash` command to your shell profiles (`~/.zshrc` and `~/.bashrc`) with zero secrets stored so you can run `aether-flash codex`, `claude`, `hermes`, `opencode`, or `aether-pi` from any terminal. Automatically discovers Flash and warns clearly if Flash is not running.")
                     .font(.system(size: 11.5))
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: 8) {
-                    Button(store.zshCLIInstalled ? "Update ~/.zshrc" : "Install in ~/.zshrc") {
-                        store.installShellCLI(profiles: [.zsh])
+                    let cliConfigured = store.zshCLIInstalled || store.bashCLIInstalled
+                    Button(cliConfigured ? "Reconfigure Terminal" : "Configure Terminal") {
+                        store.installShellCLI(profiles: [.zsh, .bash])
                     }
                     .buttonStyle(.borderedProminent)
                     .tint(Color(nsColor: .controlAccentColor))
                     .controlSize(.small)
 
-                    Button(store.bashCLIInstalled ? "Update ~/.bashrc" : "Install in ~/.bashrc") {
-                        store.installShellCLI(profiles: [.bash])
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-
-                    Button("Install in Both") {
-                        store.installShellCLI(profiles: [.zsh, .bash])
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-
                     Spacer()
 
-                    if store.zshCLIInstalled || store.bashCLIInstalled {
+                    if cliConfigured {
                         Button("Remove", role: .destructive) {
                             store.removeShellCLI(profiles: [.zsh, .bash])
                         }
@@ -2700,6 +2690,14 @@ private struct FlashConsoleView: View {
             }
             .padding(14)
             .flashSurface()
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(
+                        highlightTerminalCLISection ? Color(nsColor: .controlAccentColor) : Color.clear,
+                        lineWidth: 2
+                    )
+                    .animation(.easeInOut(duration: 0.25), value: highlightTerminalCLISection)
+            )
 
             VStack(alignment: .leading, spacing: 10) {
                 sectionHeading(
@@ -3148,7 +3146,7 @@ private struct FlashConsoleView: View {
                         .fixedSize(horizontal: false, vertical: true)
 
                     VStack(alignment: .leading, spacing: 5) {
-                        cheatsheetCodeRow("aether-flash aether-pi", note: "built-in agent (/cd <path>)")
+                        cheatsheetCodeRow("aether-flash aether-pi", note: "built-in agent")
                         cheatsheetCodeRow("aether-flash codex", note: "Codex CLI")
                         cheatsheetCodeRow("aether-flash claude", note: "Claude Code")
                         cheatsheetCodeRow("aether-flash hermes", note: "Hermes Agent")
@@ -3157,6 +3155,21 @@ private struct FlashConsoleView: View {
                     .padding(9)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(Color.black.opacity(0.28), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+
+                    HStack(spacing: 6) {
+                        Text(cliInstalled
+                             ? "Requires one-time setup in Settings → Terminal CLI (configured)."
+                             : "Requires one-time setup in Settings → Terminal CLI.")
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 4)
+                        Button("Settings →") {
+                            openTerminalCLISettings()
+                        }
+                        .buttonStyle(.link)
+                        .font(.system(size: 10.5, weight: .medium))
+                    }
                 }
                 .padding(14)
                 .frame(maxWidth: .infinity, alignment: .topLeading)
@@ -3210,8 +3223,8 @@ private struct FlashConsoleView: View {
                         .foregroundStyle(.secondary)
                 }
                 if !cliInstalled {
-                    Button("Install in ~/.zshrc") {
-                        store.installShellCLI(profiles: [.zsh])
+                    Button("Configure Terminal") {
+                        store.installShellCLI(profiles: [.zsh, .bash])
                     }
                     .buttonStyle(.borderedProminent)
                     .tint(Color(nsColor: .controlAccentColor))
@@ -3229,11 +3242,23 @@ private struct FlashConsoleView: View {
         .frame(width: 680)
     }
 
+    private func openTerminalCLISettings() {
+        showingQuickStartCheatsheet = false
+        store.page = .settings
+        highlightTerminalCLISection = true
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(3.5))
+            highlightTerminalCLISection = false
+        }
+    }
+
     private func cheatsheetCodeRow(_ cmd: String, note: String) -> some View {
         HStack(spacing: 6) {
             Text("$ \(cmd)")
                 .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
                 .foregroundStyle(Color(nsColor: .systemOrange))
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
             Spacer(minLength: 4)
             Text(note)
                 .font(.system(size: 10, design: .monospaced))
