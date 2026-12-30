@@ -2,6 +2,10 @@
 
 All notable changes to **Aether Flash** are documented in this file.
 
+## [0.6.21] — 2026-12-29
+- **Agent engine lifecycle control:** `aether-flash start|stop|status` CLI commands plus a bundled `manage_flash.py` helper — enabled by default with an opt-out toggle in **Settings → Agent Delegation Skill** (*"Allow agents to start & stop the local model"*) — let coding agents wake the local model on demand before delegating or stop it to free RAM.
+- **Removed unused `Admin API Key` / `Copy Admin Key` row** from **Settings → Splash Engine & Advanced**.
+
 ## [0.6.20] — 2026-12-29
 - **Simplified Terminal CLI setup:** Replaced the three shell install buttons in **Settings → Terminal CLI** (and Overview / Quick-Start Cheatsheet) with a single **Configure Terminal** button — **Reconfigure Terminal** once installed — that configures `~/.zshrc` and `~/.bashrc` in one click, with a clearer explanation of what it does.
 - **Quick-Start Cheatsheet setup hint:** Added a one-time setup note and a discrete **Settings →** link in **01 · Standalone** that navigates to **Settings** and highlights **Terminal CLI** with an accent border ring for 3.5 seconds; fixed `$ aether-flash aether-pi` command line wrapping.
