@@ -910,6 +910,7 @@ private struct FlashConsoleView: View {
     @State private var selectedVariantByFamily: [String: String] = [:]
     @State private var pendingSwitchModel: CatalogModel?
     @State private var pendingDeleteModel: CatalogModel?
+    @State private var pendingDeleteTask: DelegatedTask?
     @State private var confirmingStopModel = false
     @State private var confirmingClearTraces = false
     @State private var confirmingClearTasks = false
@@ -942,6 +943,27 @@ private struct FlashConsoleView: View {
             }
             .sheet(isPresented: $showingQuickStartCheatsheet) {
                 quickStartCheatsheetSheet
+            }
+            .confirmationDialog(
+                "Delete task session?",
+                isPresented: Binding(
+                    get: { pendingDeleteTask != nil },
+                    set: { if !$0 { pendingDeleteTask = nil } }
+                ),
+                presenting: pendingDeleteTask
+            ) { target in
+                Button("Delete Task", role: .destructive) {
+                    pendingDeleteTask = nil
+                    if delegatedTasks.deleteTask(target) {
+                        if expandedTaskID == target.id { expandedTaskID = nil }
+                        store.showNotice(.success, "Deleted task \(target.id).", autoDismiss: true)
+                    } else {
+                        store.showNotice(.error, "Could not delete task \(target.id).")
+                    }
+                }
+                Button("Cancel", role: .cancel) { pendingDeleteTask = nil }
+            } message: { target in
+                Text("Removes task-\(target.id) (logs, progress, and artifacts) from ~/.local/aether-flash.")
             }
     }
 
@@ -1577,6 +1599,15 @@ private struct FlashConsoleView: View {
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
+                } else {
+                    Button(role: .destructive) {
+                        pendingDeleteTask = task
+                    } label: {
+                        Image(systemName: "trash")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .help("Delete this task session from ~/.local/aether-flash")
                 }
             }
 
@@ -2021,43 +2052,66 @@ private struct FlashConsoleView: View {
                         HStack(spacing: 8) {
                             ForEach(variants) { variant in
                                 let isSelected = variant.alias == item.alias
-                                Button {
-                                    selectedVariantByFamily[item.family] = variant.alias
-                                } label: {
-                                    HStack(spacing: 6) {
-                                        if variant.installed == true {
-                                            Image(systemName: "checkmark.circle.fill")
-                                                .font(.system(size: 11))
-                                                .foregroundStyle(Color(nsColor: .systemGreen))
-                                        }
-                                        VStack(alignment: .leading, spacing: 1) {
-                                            Text(FlashAppStore.quantLabel(for: variant))
-                                                .font(.system(size: 12, weight: isSelected ? .semibold : .medium))
-                                            Text("~\(variant.estimatedWeightsGB ?? 0) GB · Min \(variant.minimumMemoryForHostGB ?? 0) GB")
-                                                .font(.system(size: 10))
-                                                .foregroundStyle(.secondary)
+                                let isVariantActive = store.engine?.model == variant.engineId
+                                    && ["starting", "ready", "recovering"].contains(store.engine?.phase ?? "")
+                                HStack(spacing: 8) {
+                                    Button {
+                                        selectedVariantByFamily[item.family] = variant.alias
+                                    } label: {
+                                        HStack(spacing: 6) {
+                                            if variant.installed == true {
+                                                Image(systemName: "checkmark.circle.fill")
+                                                    .font(.system(size: 11))
+                                                    .foregroundStyle(Color(nsColor: .systemGreen))
+                                            }
+                                            VStack(alignment: .leading, spacing: 1) {
+                                                Text(FlashAppStore.quantLabel(for: variant))
+                                                    .font(.system(size: 12, weight: isSelected ? .semibold : .medium))
+                                                Text("~\(variant.estimatedWeightsGB ?? 0) GB · Min \(variant.minimumMemoryForHostGB ?? 0) GB")
+                                                    .font(.system(size: 10))
+                                                    .foregroundStyle(.secondary)
+                                            }
                                         }
                                     }
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 6)
-                                    .background(
-                                        isSelected
-                                            ? Color(nsColor: .controlAccentColor).opacity(0.14)
-                                            : Color(nsColor: .controlBackgroundColor),
-                                        in: RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                    )
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                            .strokeBorder(
-                                                isSelected
-                                                    ? Color(nsColor: .controlAccentColor).opacity(0.6)
-                                                    : Color(nsColor: .separatorColor).opacity(0.5),
-                                                lineWidth: 1
-                                            )
-                                    )
+                                    .buttonStyle(.plain)
+                                    .disabled(variants.count == 1)
+
+                                    if variant.installed == true {
+                                        Divider()
+                                            .frame(height: 18)
+                                        Button(role: .destructive) {
+                                            pendingDeleteModel = variant
+                                        } label: {
+                                            Image(systemName: "trash")
+                                                .font(.system(size: 11))
+                                                .foregroundStyle(isVariantActive ? Color.secondary.opacity(0.45) : Color.secondary)
+                                        }
+                                        .buttonStyle(.plain)
+                                        .disabled(isVariantActive || store.modelActionInProgress)
+                                        .help(
+                                            isVariantActive
+                                                ? "Stop \(variant.family) (\(FlashAppStore.quantLabel(for: variant))) before deleting it"
+                                                : "Delete \(variant.family) (\(FlashAppStore.quantLabel(for: variant))) from disk"
+                                        )
+                                    }
                                 }
-                                .buttonStyle(.plain)
-                                .disabled(variants.count == 1)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                                .background(
+                                    isSelected
+                                        ? Color(nsColor: .controlAccentColor).opacity(0.14)
+                                        : Color(nsColor: .controlBackgroundColor),
+                                    in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                        .strokeBorder(
+                                            isSelected
+                                                ? Color(nsColor: .controlAccentColor).opacity(0.6)
+                                                : Color(nsColor: .separatorColor).opacity(0.5),
+                                            lineWidth: 1
+                                        )
+                                )
                             }
                         }
                     }

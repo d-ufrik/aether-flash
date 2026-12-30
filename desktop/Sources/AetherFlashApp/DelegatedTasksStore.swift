@@ -213,6 +213,19 @@ final class DelegatedTasksStore: ObservableObject {
         NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: Self.tasksRoot.path)
     }
 
+    /// Removes a single finished/stopped/failed delegated task folder. Refuses while active.
+    @discardableResult
+    func deleteTask(_ task: DelegatedTask) -> Bool {
+        guard !task.isActive else { return false }
+        do {
+            try FileManager.default.removeItem(at: task.taskDir)
+            refresh()
+            return true
+        } catch {
+            return false
+        }
+    }
+
     /// Removes all finished/stopped/failed delegated task folders, preserving any active/running tasks.
     @discardableResult
     func clearFinishedTasks() -> Int {
