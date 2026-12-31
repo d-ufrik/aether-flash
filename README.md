@@ -2,7 +2,7 @@
 
 **Fast, zero-config local coding models on Apple Silicon — powered by Splash + DFlash2 speculative decoding.**
 
-> **Latest Release:** `v0.6.29` · [Download DMG](https://flash-models.deivid.ws/app/macos/arm64/latest/Aether-Flash-latest-arm64.dmg) · [Full Changelog](CHANGELOG.md) · [Website](https://aether-flash.ufrik.com)
+> **Latest Release:** `v0.6.30` · [Download DMG](https://flash-models.deivid.ws/app/macos/arm64/latest/Aether-Flash-latest-arm64.dmg) · [Full Changelog](CHANGELOG.md) · [Website](https://aether-flash.ufrik.com)
 
 Aether Flash is a **native macOS desktop app** and local OpenAI/Anthropic-compatible router built for developers who want capable 35B local coding models (`Qwen4-35B-A3B` with DFlash2) running at **41–255 tok/s** on any Apple Silicon Mac (M1 or newer, 16 GB+ unified memory) — with bundled **Aether Pi** and built-in integration for **Antigravity (`agy`)**, **Codex**, **Claude Code**, **OpenCode**, **Cursor**, and **Hermes**.
 
@@ -14,7 +14,7 @@ Aether Flash is a **native macOS desktop app** and local OpenAI/Anthropic-compat
 
 ---
 
-## What's New (Highlights through `v0.6.29`)
+## What's New (Highlights through `v0.6.30`)
 
 | Capability | What It Enables |
 |---|---|

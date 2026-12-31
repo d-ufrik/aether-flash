@@ -2,6 +2,10 @@
 
 All notable changes to **Aether Flash** are documented in this file.
 
+## [0.6.30] — 2026-12-31
+
+- **Reliable `(i)` hover & click popovers in Settings (`FlashWindow.swift`):** Replaced flaky macOS `.help()` tooltips on Settings `(i)` icons with a dedicated `InfoTipView` popover (`18×18` hit target, instant hover highlight, `140ms` hover popover, and click toggle) that stays responsive across background refreshes.
+
 ## [0.6.29] — 2026-12-31
 
 - **Consistent local timestamps inside Agents → Tasks Details (`FlashWindow.swift`):** Rewrites all embedded ISO-8601 UTC timestamps inside `progress.md` and `result.md` previews into the Mac's local timezone and adds local `Started` / `Finished` detail rows so collapsed task rows and expanded details always agree to the second.
