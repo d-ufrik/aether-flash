@@ -346,19 +346,24 @@ impl PeerRegistry {
         let guard = self.inner.read().await;
 
         // 1. Explicit per-request header override (`X-Aether-Target`).
+        // Hard rule: when the user explicitly sets RoutingMode::RemoteOnly, NEVER route to
+        // `local` even if an agent sends `X-Aether-Target: local` (agents often pass `--target local`
+        // thinking "local Flash"); fall through to remote peer selection instead.
         if let Some(raw) = header_target.map(str::trim).filter(|s| !s.is_empty()) {
             let lower = raw.to_ascii_lowercase();
             if lower == "local" {
-                return if local_available {
-                    RouteDecision::Local
-                } else {
-                    RouteDecision::Error(
-                        StatusCode::SERVICE_UNAVAILABLE,
-                        "Local Flash engine is not running (explicit target: local)".into(),
-                    )
-                };
-            }
-            if lower == "remote" {
+                if guard.routing_mode != RoutingMode::RemoteOnly {
+                    return if local_available {
+                        RouteDecision::Local
+                    } else {
+                        RouteDecision::Error(
+                            StatusCode::SERVICE_UNAVAILABLE,
+                            "Local Flash engine is not running (explicit target: local)".into(),
+                        )
+                    };
+                }
+                // Fall through to RemoteOnly selection below.
+            } else if lower == "remote" {
                 if let Some(peer) = guard
                     .peers
                     .iter()
@@ -371,8 +376,7 @@ impl PeerRegistry {
                     StatusCode::SERVICE_UNAVAILABLE,
                     "No enabled remote Aether Flash peer is configured".into(),
                 );
-            }
-            if lower != "auto" {
+            } else if lower != "auto" {
                 if let Some(peer) = guard
                     .peers
                     .iter()
@@ -823,5 +827,19 @@ mod tests {
         assert!(matches!(d1, RouteDecision::Local));
         assert!(matches!(d2, RouteDecision::Remote(_)));
         assert!(matches!(d3, RouteDecision::Local));
+    }
+
+    #[tokio::test]
+    async fn remote_only_never_routes_local_even_with_local_header() {
+        let reg = make_registry_with_peer(RoutingMode::RemoteOnly).await;
+        // Even with local_available=true and explicit X-Aether-Target: local, RemoteOnly MUST route to sun.
+        match reg.select_target(Some("local"), true, 0, 4).await {
+            RouteDecision::Remote(p) => assert_eq!(p.name, "sun"),
+            other => panic!("expected Remote(sun) under RemoteOnly, got {other:?}"),
+        }
+        match reg.select_target(None, true, 0, 4).await {
+            RouteDecision::Remote(p) => assert_eq!(p.name, "sun"),
+            other => panic!("expected Remote(sun) under RemoteOnly, got {other:?}"),
+        }
     }
 }

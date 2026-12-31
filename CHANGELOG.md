@@ -5,7 +5,7 @@ All notable changes to **Aether Flash** are documented in this file.
 ## [0.6.32] — 2026-12-31
 
 - **Clean single-row Models action bar:** Replaced the cramped, misaligned `Running` button + unlabeled mini switch stack with a clean single-row layout: inline `Auto-start` label + hover/click `(i)` popover + switch, compact `Details` button, and a crisp green `● Running` pill matching the `Run Model` height.
-- **Remote-peer preflight accuracy:** `check_flash.py` and `delegate_task.py` now require paired peers to have an active model loaded (not just `/health` 200) before reporting ready in `remote_only` / `both_*` modes, and the `aether-flash` CLI reports a clear `Remote Peer Only` hint when no remote peer has a model started yet.
+- **Remote-peer preflight & strict `Remote peer only` enforcement:** `Remote peer only` routing mode now strictly routes all `/v1/*` inference and `/v1/models` requests to paired remote peers even when a local model is running or an agent sends `X-Aether-Target: local`; `check_flash.py` and `delegate_task.py` require paired peers to have an active model loaded before reporting ready; `SKILL.md` instructs agents to omit `--target` by default.
 
 ## [0.6.31] — 2026-12-31
 

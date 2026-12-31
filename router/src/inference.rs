@@ -202,10 +202,14 @@ pub async fn models(State(state): State<InferenceState>, headers: HeaderMap) -> 
     let mode = state.peers.routing_mode().await;
     let engine = state.engine.read().await.clone();
 
-    let prefer_remote = match target_hdr.as_deref().map(str::to_ascii_lowercase).as_deref() {
-        Some("local") => false,
-        Some(_) => true,
-        None => mode == RoutingMode::RemoteOnly || (engine.is_none() && mode != RoutingMode::LocalOnly),
+    let prefer_remote = if mode == RoutingMode::RemoteOnly {
+        true
+    } else {
+        match target_hdr.as_deref().map(str::to_ascii_lowercase).as_deref() {
+            Some("local") => false,
+            Some(_) => true,
+            None => engine.is_none() && mode != RoutingMode::LocalOnly,
+        }
     };
 
     if prefer_remote {
