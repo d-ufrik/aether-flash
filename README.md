@@ -2,6 +2,8 @@
 
 **Fast, zero-config local coding models on Apple Silicon — powered by Splash + DFlash2 speculative decoding.**
 
+> **Latest Release:** `v0.6.26` · [Download DMG](https://github.com/d-ufrik/aether-flash/releases/latest/download/Aether-Flash-latest-arm64.dmg) · [Full Changelog](CHANGELOG.md) · [Website](https://aether-flash.ufrik.com)
+
 Aether Flash is a **native macOS desktop app** and local OpenAI/Anthropic-compatible router built for developers who want capable 35B local coding models (`Qwen4-35B-A3B` with DFlash2) running at **41–255 tok/s** on any Apple Silicon Mac (M1 or newer, 16 GB+ unified memory) — with bundled **Aether Pi** and built-in integration for **Antigravity (`agy`)**, **Codex**, **Claude Code**, **OpenCode**, **Cursor**, and **Hermes**.
 
 <p align="center">
@@ -9,6 +11,21 @@ Aether Flash is a **native macOS desktop app** and local OpenAI/Anthropic-compat
   &nbsp;&nbsp;
   <img src="assets/flash-usage.jpg" alt="Aether Flash — Usage & Telemetry" width="340" />
 </p>
+
+---
+
+## What's New (Highlights through `v0.6.26`)
+
+| Capability | What It Enables |
+|---|---|
+| **Agent-Managed Engine Lifecycle** | Coding agents can run `start`, `stop`, `restart`, and `status` via `manage_flash.py` / `aether-flash` CLI to wake your local model on demand before delegating or stop it to free unified RAM (enabled by default, toggleable in Settings). |
+| **Full Agent Console Log (`CONSOLE.out`)** | Live-streams combined Aether Pi `stdout` & `stderr` into `CONSOLE.out` inside each `~/.local/aether-flash/task-<id>/` folder for complete troubleshooting and replay (toggleable in Settings). |
+| **Trace-to-Task Jump Links** | Every delegated request in **Usage → Recent Traces** displays a clickable **Task** pill that jumps straight to that task's progress, artifacts, and logs in **Agents → Tasks**. |
+| **Quick-Start Cheatsheet & One-Click Terminal CLI** | Built-in `?` cheatsheet for both Standalone and Teammate modes, plus a single **Configure Terminal** button that wires `~/.zshrc` and `~/.bashrc` in one click. |
+| **Granular Model & Task Cleanup** | Delete individual downloaded quantizations right inside **Models → Details** or individual finished tasks in **Agents → Tasks**, plus bulk cleanup with confirmation dialogs in Settings. |
+| **First-Run Qwen4 Ora Onboarding & Antigravity (`agy`)** | Automatically recommends the best hardware-matched `Qwen4-35B-A3B` Ora model on first launch and auto-links the delegation skill for Antigravity, Codex, Claude Code, Cursor, Hermes, and OpenCode. |
+
+*See [CHANGELOG.md](CHANGELOG.md) for the complete release history including all patches and fixes.*
 
 ---
 
