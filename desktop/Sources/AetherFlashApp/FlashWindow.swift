@@ -3464,10 +3464,7 @@ private struct FlashConsoleView: View {
     }
 
     private func infoTip(_ text: String) -> some View {
-        Image(systemName: "info.circle")
-            .font(.system(size: 11.5))
-            .foregroundStyle(.tertiary)
-            .help(text)
+        InfoTipView(text: text)
     }
 
     private func settingToggleRow(_ title: String, help: String, isOn: Binding<Bool>) -> some View {
@@ -3609,6 +3606,52 @@ private struct FlashConsoleView: View {
     private func speed(_ value: Double?) -> String {
         guard let value, value > 0 else { return "—" }
         return String(format: "%.1f tok/s", value)
+    }
+}
+
+private struct InfoTipView: View {
+    let text: String
+    @State private var isHovering = false
+    @State private var isPresented = false
+    @State private var hoverTask: Task<Void, Never>?
+
+    var body: some View {
+        Button {
+            hoverTask?.cancel()
+            isPresented.toggle()
+        } label: {
+            Image(systemName: isHovering || isPresented ? "info.circle.fill" : "info.circle")
+                .font(.system(size: 11.5))
+                .foregroundStyle(isHovering || isPresented ? .secondary : .tertiary)
+                .frame(width: 18, height: 18)
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering in
+            isHovering = hovering
+            hoverTask?.cancel()
+            if hovering {
+                hoverTask = Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: 140_000_000)
+                    guard !Task.isCancelled, isHovering else { return }
+                    isPresented = true
+                }
+            } else {
+                hoverTask = Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: 180_000_000)
+                    guard !Task.isCancelled, !isHovering else { return }
+                    isPresented = false
+                }
+            }
+        }
+        .popover(isPresented: $isPresented, arrowEdge: .top) {
+            Text(text)
+                .font(.system(size: 11.5))
+                .foregroundStyle(.primary)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: 290, alignment: .leading)
+                .padding(10)
+        }
     }
 }
 
