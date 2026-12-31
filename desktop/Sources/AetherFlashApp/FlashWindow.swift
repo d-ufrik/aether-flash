@@ -1390,7 +1390,7 @@ private struct FlashConsoleView: View {
             }
         }()
 
-        let pageSize = 8
+        let pageSize = 10
         let totalPages = max(1, (filtered.count + pageSize - 1) / pageSize)
         let currentPage = min(max(taskPage, 0), totalPages - 1)
         let startIndex = currentPage * pageSize
@@ -2305,12 +2305,12 @@ private struct FlashConsoleView: View {
                 }
 
                 HStack {
-                    Button("Newer") { store.traceOffset = max(0, store.traceOffset - 50); Task { await store.refresh(forceAll: true) } }
+                    Button("Newer") { store.traceOffset = max(0, store.traceOffset - 10); Task { await store.refresh(forceAll: true) } }
                         .disabled(store.traceOffset == 0)
                     Text(store.traces.isEmpty ? "No rows" : "Rows \(store.traceOffset + 1)–\(store.traceOffset + store.traces.count)")
                         .font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary)
-                    Button("Older") { store.traceOffset += 50; Task { await store.refresh(forceAll: true) } }
-                        .disabled(store.traces.count < 50)
+                    Button("Older") { store.traceOffset += 10; Task { await store.refresh(forceAll: true) } }
+                        .disabled(store.traces.count < 10)
                 }
                 .padding(.top, 4)
             }
@@ -2345,7 +2345,7 @@ private struct FlashConsoleView: View {
         delegatedTasks.refresh()
         taskFilter = "all"
         if let idx = delegatedTasks.tasks.firstIndex(where: { $0.id == taskId }) {
-            taskPage = idx / 8
+            taskPage = idx / 10
         } else {
             taskPage = 0
         }
@@ -2354,10 +2354,18 @@ private struct FlashConsoleView: View {
         store.page = .agents
     }
 
+    private func taskSequenceNumber(for taskId: String) -> Int? {
+        guard let idx = delegatedTasks.tasks.firstIndex(where: { $0.id == taskId }) else {
+            return nil
+        }
+        return delegatedTasks.tasks.count - idx
+    }
+
     private func traceRow(_ trace: UsageTrace) -> some View {
         let isError = trace.errorType != nil || (trace.statusCode ?? 200) >= 400
         let expanded = expandedTraceID == trace.id
         let linkedTaskId = resolvedTaskID(for: trace)
+        let linkedTaskSeq = linkedTaskId.flatMap { taskSequenceNumber(for: $0) }
         return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 10) {
                 Button {
@@ -2380,24 +2388,27 @@ private struct FlashConsoleView: View {
 
                 Group {
                     if let tid = linkedTaskId {
-                        let shortLabel = tid.count > 13 ? String(tid.suffix(11)) : tid
+                        let fallbackLabel = tid.count > 13 ? String(tid.suffix(11)) : tid
+                        let pillLabel = linkedTaskSeq.map { "#\($0)" } ?? fallbackLabel
+                        let helpLabel = linkedTaskSeq.map { "Open #\($0) (task-\(tid)) in Agents → Tasks" } ?? "Open task-\(tid) in Agents → Tasks"
                         Button {
                             openDelegatedTask(tid)
                         } label: {
-                            HStack(spacing: 3) {
+                            HStack(spacing: 4) {
                                 Image(systemName: "checklist")
                                     .font(.system(size: 9, weight: .semibold))
-                                Text(shortLabel)
-                                    .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                                Text(pillLabel)
+                                    .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                                    .monospacedDigit()
                                     .lineLimit(1)
                             }
-                            .padding(.horizontal, 6)
+                            .padding(.horizontal, 7)
                             .padding(.vertical, 2)
                             .background(Color(nsColor: .systemOrange).opacity(0.14), in: Capsule())
                             .foregroundStyle(Color(nsColor: .systemOrange))
                         }
                         .buttonStyle(.plain)
-                        .help("Open task-\(tid) in Agents → Tasks")
+                        .help(helpLabel)
                     } else {
                         Text("—")
                             .font(.system(size: 11, design: .monospaced))
@@ -2439,7 +2450,8 @@ private struct FlashConsoleView: View {
                             Button {
                                 openDelegatedTask(tid)
                             } label: {
-                                Label("task-\(tid) — Open in Agents → Tasks", systemImage: "arrow.up.right.square")
+                                let detailLabel = linkedTaskSeq.map { "#\($0) · task-\(tid) — Open in Agents → Tasks" } ?? "task-\(tid) — Open in Agents → Tasks"
+                                Label(detailLabel, systemImage: "arrow.up.right.square")
                                     .font(.system(size: 11, weight: .medium, design: .monospaced))
                             }
                             .buttonStyle(.link)

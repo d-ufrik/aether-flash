@@ -381,7 +381,7 @@ final class FlashClient {
     func traces(range: String, query: String = "", status: String = "", offset: Int = 0) async throws -> [UsageTrace] {
         var components = URLComponents(url: baseURL.appendingPathComponent("api/usage/traces"), resolvingAgainstBaseURL: false)!
         components.queryItems = [
-            URLQueryItem(name: "range", value: range), URLQueryItem(name: "limit", value: "50"),
+            URLQueryItem(name: "range", value: range), URLQueryItem(name: "limit", value: "10"),
             URLQueryItem(name: "offset", value: String(offset)), URLQueryItem(name: "q", value: query),
             URLQueryItem(name: "status", value: status)
         ]
