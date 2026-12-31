@@ -5,7 +5,7 @@
 set -eu
 
 R2_URL="https://flash-models.deivid.ws/app/macos/arm64/latest/Aether-Flash-latest-arm64.dmg"
-GH_URL="https://github.com/d-ufrik/aether-flash/releases/latest/download/Aether-Flash-latest-arm64.dmg"
+GH_API_LATEST="https://api.github.com/repos/d-ufrik/aether-flash/releases/latest"
 INSTALL_DIR="${AETHER_FLASH_INSTALL_DIR:-/Applications}"
 APP_NAME="Aether Flash.app"
 DEST_APP="${INSTALL_DIR}/${APP_NAME}"
@@ -32,10 +32,12 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 
-# 2. Download latest DMG (R2 CDN primary, GitHub Releases fallback)
+# 2. Download latest DMG (R2 CDN primary, dynamic GitHub Releases fallback)
 say "Downloading Aether Flash for Apple Silicon..."
 if ! curl -fL --progress-bar "$R2_URL" -o "$DMG_PATH" 2>/dev/null; then
-  say "Primary mirror unavailable, downloading from GitHub Releases..."
+  say "Primary mirror unavailable, resolving latest release on GitHub..."
+  GH_URL="$(curl -fsSL "$GH_API_LATEST" | grep -oE 'https://github\.com/d-ufrik/aether-flash/releases/download/[^"]+Aether-Flash-[0-9]+\.[0-9]+\.[0-9]+-arm64\.dmg' | head -n 1 || true)"
+  [ -n "$GH_URL" ] || fail "Could not resolve latest Aether Flash DMG URL on GitHub."
   curl -fL --progress-bar "$GH_URL" -o "$DMG_PATH" || fail "Failed to download Aether Flash DMG."
 fi
 
