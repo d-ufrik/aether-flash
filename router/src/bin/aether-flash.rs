@@ -210,19 +210,45 @@ fn load_explicit_api_key() -> Result<Option<String>> {
     Ok(None)
 }
 
+fn is_permission_denied_error(err: &reqwest::Error) -> bool {
+    let mut source: Option<&(dyn std::error::Error + 'static)> = Some(err);
+    while let Some(e) = source {
+        if let Some(io_err) = e.downcast_ref::<std::io::Error>() {
+            if io_err.kind() == std::io::ErrorKind::PermissionDenied
+                || io_err.raw_os_error() == Some(1)
+                || io_err.raw_os_error() == Some(13)
+            {
+                return true;
+            }
+        }
+        let msg = e.to_string().to_ascii_lowercase();
+        if msg.contains("operation not permitted") || msg.contains("permission denied") {
+            return true;
+        }
+        source = e.source();
+    }
+    false
+}
+
 async fn ensure_flash_running(base: &str, client: &reqwest::Client, subcommand: &str) -> Result<()> {
-    let ok = client
+    match client
         .get(format!("{base}/health"))
         .timeout(Duration::from_secs(2))
         .send()
         .await
-        .is_ok_and(|r| r.status().is_success());
-    if !ok {
-        bail!(
+    {
+        Ok(resp) if resp.status().is_success() => Ok(()),
+        Ok(resp) => bail!(
+            "Aether Flash returned HTTP {} on {base}/health.",
+            resp.status()
+        ),
+        Err(err) if is_permission_denied_error(&err) => bail!(
+            "Sandbox blocked loopback access to Aether Flash ({base} — Operation not permitted).\nAether Flash may be running, but this environment's sandbox blocks localhost connections.\nRe-run with escalated/unsandboxed permissions (or allow loopback access to {base}):\n  aether-flash {subcommand}"
+        ),
+        Err(_) => bail!(
             "Aether Flash is not running.\nOpen Aether Flash first (open -a \"Aether Flash\"), start a model, then re-run:\n  aether-flash {subcommand}"
-        );
+        ),
     }
-    Ok(())
 }
 
 async fn mint_agent_key(
@@ -508,6 +534,42 @@ async fn run_stop(base: &str, client: &reqwest::Client) -> Result<()> {
     Ok(())
 }
 
+async fn run_restart(base: &str, client: &reqwest::Client, args: Vec<std::ffi::OsString>) -> Result<()> {
+    if !agent_engine_control_allowed() {
+        bail!("Agent engine control is disabled in Aether Flash Settings (enable \"Allow agents to start & stop the local model\" to allow CLI start/stop/restart).");
+    }
+    ensure_flash_running(base, client, "restart").await?;
+    let key = read_admin_api_key()?;
+    // Best-effort stop first (may already be stopped).
+    let _ = client
+        .post(format!("{base}/api/engine/stop"))
+        .bearer_auth(&key)
+        .send()
+        .await;
+    // Brief pause for the engine process to release port/VRAM before starting again.
+    let deadline = std::time::Instant::now() + Duration::from_secs(15);
+    loop {
+        if let Ok(resp) = client
+            .get(format!("{base}/api/engine/status"))
+            .bearer_auth(&key)
+            .send()
+            .await
+        {
+            if let Ok(status) = resp.json::<serde_json::Value>().await {
+                let phase = status.get("phase").and_then(serde_json::Value::as_str).unwrap_or("");
+                if !matches!(phase, "ready" | "starting" | "stopping" | "recovering") {
+                    break;
+                }
+            }
+        }
+        if std::time::Instant::now() >= deadline {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(400)).await;
+    }
+    run_start(base, client, args).await
+}
+
 async fn run_status(base: &str, client: &reqwest::Client) -> Result<()> {
     ensure_flash_running(base, client, "status").await?;
     let health = client
@@ -594,7 +656,7 @@ async fn main() -> Result<()> {
     let mut args = std::env::args_os().skip(1);
     let subcommand = args
         .next()
-        .context("usage: aether-flash status|start|stop|codex|claude|opencode|hermes|aether-pi|pi [arguments]")?;
+        .context("usage: aether-flash status|start|stop|restart|codex|claude|opencode|hermes|aether-pi|pi [arguments]")?;
     let raw_agent = subcommand
         .to_str()
         .context("subcommand name must be UTF-8")?;
@@ -621,10 +683,13 @@ async fn main() -> Result<()> {
     if agent == "stop" {
         return run_stop(&base, &client).await;
     }
+    if agent == "restart" {
+        return run_restart(&base, &client, args.collect()).await;
+    }
 
     anyhow::ensure!(
         matches!(agent, "codex" | "claude" | "opencode" | "hermes" | "pi"),
-        "supported commands: status, start, stop, codex, claude, opencode, hermes, aether-pi"
+        "supported commands: status, start, stop, restart, codex, claude, opencode, hermes, aether-pi"
     );
     let mut arguments: Vec<_> = args.collect();
     validate_no_override_args(agent, &arguments)?;

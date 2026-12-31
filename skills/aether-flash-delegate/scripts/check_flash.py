@@ -18,7 +18,14 @@ def main() -> int:
     info = probe_flash()
     if args.json:
         print(json.dumps(info, indent=2))
+        if info.get("sandbox_blocked"):
+            return 6
     else:
+        if info.get("sandbox_blocked"):
+            print(f"Aether Flash: BLOCKED BY SANDBOX ({info['router_url']})")
+            print(f"  Reason: {info['error']}")
+            print("  Fix: This agent's sandbox blocked loopback TCP to Aether Flash. Re-run with escalated/unsandboxed permissions (do NOT assume Flash is stopped).")
+            return 6
         if not info["running"]:
             print(f"Aether Flash: NOT RUNNING ({info['router_url']})")
             if info["error"]:

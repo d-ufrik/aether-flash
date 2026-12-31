@@ -66,7 +66,7 @@ All scripts are stdlib-only Python 3 (`SKILL=~/.agents/skills/aether-flash-deleg
 | Script | Purpose | Example |
 |---|---|---|
 | `check_flash.py` | Verify Flash is running, model is ready, and report `active/max` concurrency slots | `python3 $SKILL/check_flash.py` (`--json`) |
-| `manage_flash.py` | Check engine `status`, `start` the local model on demand, or `stop` it to free RAM (uses `aether-flash` CLI; respects Settings toggle) | `python3 $SKILL/manage_flash.py start` / `stop` / `status` |
+| `manage_flash.py` | Check engine `status`, `start`, `stop`, or `restart` the local model on demand (uses `aether-flash` CLI; respects Settings toggle) | `python3 $SKILL/manage_flash.py status` / `start` / `stop` / `restart` |
 | `init_task.py` | Scaffold `task-<id>/` with `task.md` and `dod.md` templates to fill in first | `python3 $SKILL/init_task.py --caller codex --cwd /abs/repo --title "Add parser tests"` |
 | `delegate_task.py` | Validate `task.md` + `dod.md` + concurrency cap and launch Aether Pi in background | `python3 $SKILL/delegate_task.py --start <task-id>` |
 | `list_tasks.py` | List delegated tasks (filter by `--caller` or `--status`) | `python3 $SKILL/list_tasks.py --caller codex --status running` |
@@ -77,10 +77,36 @@ All scripts are stdlib-only Python 3 (`SKILL=~/.agents/skills/aether-flash-deleg
 | `stop_task.py` | Gracefully stop one task, all tasks for a caller, or `--all` | `python3 $SKILL/stop_task.py --caller codex` / `<task-id>` / `--all` |
 | `clean_tasks.py` | Prune old finished/stopped/failed task directories (never deletes running tasks) | `python3 $SKILL/clean_tasks.py --older-than-days 7` (`--dry-run`) |
 
+## Status & `/health` JSON Reference (How to Interpret Outputs)
+
+When calling `check_flash.py --json`, `manage_flash.py status`, or `GET /health`:
+
+| Field | Values & Meaning | What to Do |
+|---|---|---|
+| `health.status` | `"ok"` | Flash router is up and reachable on loopback (`127.0.0.1:8281`). |
+| `health.inference` | `"not_configured"` | **No model is currently loaded/running** (normal when Flash just opened or after `stop`; does *not* mean Flash is broken). Run `manage_flash.py start` to load the default model. |
+| `health.inference` | `"configured_unverified"` | A model is attached to the router (`/health` is a fast unauthenticated probe so it does not ping the engine). Check `engine.phase` to confirm readiness. |
+| `engine.phase` | `"ready"` | Model is warmed up and ready to accept delegated tasks. |
+| `engine.phase` | `"starting"` / `"recovering"` | Model is currently loading into unified memory; wait briefly. |
+| `engine.phase` | `"stopped"` / `"idle"` / `null` | No model running — call `manage_flash.py start` (or `restart`). |
+| `engine.phase` | `"failed"` | Engine failed to start — inspect `engine.error` and try `manage_flash.py restart`. |
+| `agent_engine_control_allowed` | `true` / `false` | Whether `start`, `stop`, and `restart` are enabled in Aether Flash Settings. |
+| `models.data[0].id` | e.g. `"Qwen4-35B-A3B"` | Active served model ID (with `context_length` tokens). |
+
+**Exit codes (`check_flash.py` / `manage_flash.py`):**
+- `0` — Ready / action succeeded
+- `1` — Aether Flash app is not running (`open -a "Aether Flash"`)
+- `2` — `aether-flash` CLI binary not found
+- `3` — Flash is running, but no model is started yet → run `python3 $SKILL/manage_flash.py start`
+- `4` — All concurrency slots are in use (`active >= max_concurrent_requests`)
+- `5` — Agent engine control is disabled in Aether Flash Settings
+- `6` — **Sandbox blocked loopback TCP (`Operation not permitted`)** → Flash may be running; re-run with escalated/unsandboxed permissions
+
 ## Workflow (File-First Delegation)
 
 1. **Pre-flight & capacity check:** Run `python3 $SKILL/check_flash.py`.
-   - If Flash is running but no model is started (exit `3`), you can start the default model automatically with `python3 $SKILL/manage_flash.py start` (enabled by default in Aether Flash Settings → *Allow agents to start & stop the local model*; if disabled by the user, inform them cleanly).
+   - **Sandboxed agents (Codex / Claude Code):** If `check_flash.py`, `manage_flash.py`, or `delegate_task.py` exits with code **`6`** (or reports `Operation not permitted` / `Sandbox blocked loopback`), Aether Flash is **NOT** stopped — your agent's sandbox blocked loopback TCP to `127.0.0.1:8281`. **Immediately re-run the command with escalated/unsandboxed permissions** (e.g., request escalation in Codex) rather than telling the user Flash is not running.
+   - If Flash is running but no model is started (exit `3`), start it automatically with `python3 $SKILL/manage_flash.py start` (or `restart` to reload; enabled by default in Aether Flash Settings → *Allow agents to start & stop the local model*; if disabled by the user, inform them cleanly).
    - Confirm a model is ready and `available_slots >= 1`.
    - If capacity is full (exit `4`), wait for a running task to finish before delegating another.
 2. **Initialize the task directory:** Run `init_task.py`:

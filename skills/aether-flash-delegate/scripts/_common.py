@@ -248,11 +248,16 @@ def probe_flash() -> dict[str, Any]:
 
     status_code, health = http_get_json(f"{base}/health")
     running = status_code == 200 and isinstance(health, dict) and health.get("status") == "ok"
+    err_str = "" if running else str((health.get("error") if isinstance(health, dict) else "") or "")
+    sandbox_blocked = (not running) and (
+        "operation not permitted" in err_str.lower() or "permission denied" in err_str.lower()
+    )
 
     active_tasks = get_active_tasks()
 
     result: dict[str, Any] = {
         "running": running,
+        "sandbox_blocked": sandbox_blocked,
         "router_url": base,
         "cli_path": str(cli) if cli else None,
         "version": health.get("version") if isinstance(health, dict) else None,
@@ -266,7 +271,7 @@ def probe_flash() -> dict[str, Any]:
         "active_tasks_count": len(active_tasks),
         "active_task_ids": [t.get("task_id") for t in active_tasks if t.get("task_id")],
         "available_slots": max(0, max_concurrent - len(active_tasks)),
-        "error": None if running else (health.get("error") if isinstance(health, dict) else "Aether Flash is not reachable"),
+        "error": None if running else (err_str or "Aether Flash is not reachable"),
     }
     if not running:
         return result
