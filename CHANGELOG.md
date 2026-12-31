@@ -2,6 +2,11 @@
 
 All notable changes to **Aether Flash** are documented in this file.
 
+## [0.6.27] — 2026-12-31
+
+- **Consecutive task numbers in Usage → Recent Traces (`FlashWindow.swift`):** Displays the matching consecutive `#N` task ID (e.g. `#72`) inside the clickable **Task** pill and expanded trace link (falling back to the short ID suffix if a task folder was deleted).
+- **10-per-page pagination (`FlashWindow.swift`, `FlashClient.swift`):** Updated both **Usage → Recent Traces** (from 50) and **Agents → Tasks** (from 8) to show up to 10 rows per page.
+
 ## [0.6.26] — 2026-12-31
 
 - **Full agent console log (`CONSOLE.out`) with Settings toggle (`FlashWindow.swift`, `_common.py`, `delegate_task.py`, `resume_task.py`, `SKILL.md`):** Streams combined Aether Pi stdout and stderr live into `CONSOLE.out` inside each `~/.local/aether-flash/task-<id>/` folder for troubleshooting and replay, controllable via **Settings → Agent Delegation Skill → Save full agent console log (`CONSOLE.out`)** (persisted in `agent_control.json`, enabled by default).
