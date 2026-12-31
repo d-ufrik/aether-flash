@@ -2738,18 +2738,21 @@ private struct FlashConsoleView: View {
         }
     }
 
-    // MARK: - Settings (Clean Sections + Sticky Save Bar + Advanced Key Copy)
+    // MARK: - Settings (Compact Native Layout + (i) Hover Tooltips)
     private var settingsPage: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 10) {
             VStack(alignment: .leading, spacing: 10) {
-                sectionHeading("Network Access", trailing: "LIVE · NO RESTART")
-                HStack(spacing: 12) {
-                    Toggle("Allow LAN connections", isOn: Binding(
-                        get: { store.allowLAN },
-                        set: { enabled in Task { await store.setLanEnabled(enabled) } }
-                    ))
-                    .toggleStyle(.switch)
-                    .disabled(store.isTogglingLAN)
+                sectionHeading(
+                    "Network Access",
+                    trailing: "LIVE · NO RESTART",
+                    help: store.allowLAN
+                        ? "A separate LAN listener is active for authenticated inference (/v1/*). Local coding tools and admin controls remain on the internal loopback port."
+                        : "This Mac only. Local coding tools connect automatically on an internally managed loopback port."
+                )
+                HStack(spacing: 10) {
+                    Text("Allow LAN connections")
+                        .font(.system(size: 12, weight: .medium))
+                    infoTip("Expose authenticated /v1/* inference on your local network so other Macs or LAN tools can connect. Admin controls stay loopback-only.")
                     if store.isTogglingLAN {
                         ProgressView().controlSize(.small)
                     }
@@ -2767,34 +2770,44 @@ private struct FlashConsoleView: View {
                         .buttonStyle(.bordered)
                         .controlSize(.small)
                     }
+                    Toggle("", isOn: Binding(
+                        get: { store.allowLAN },
+                        set: { enabled in Task { await store.setLanEnabled(enabled) } }
+                    ))
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+                    .disabled(store.isTogglingLAN)
                 }
-                Text(store.allowLAN
-                     ? "A separate LAN listener is active for authenticated inference (/v1/*). Local coding tools and admin controls remain on the internal loopback port."
-                     : "This Mac only. Local coding tools connect automatically on an internally managed loopback port.")
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(store.allowLAN ? Color(nsColor: .systemOrange) : .secondary)
-                    .fixedSize(horizontal: false, vertical: true)
             }
             .padding(14)
             .flashSurface()
 
             VStack(alignment: .leading, spacing: 10) {
+                let cliConfigured = store.zshCLIInstalled || store.bashCLIInstalled
                 sectionHeading(
                     "Terminal CLI",
-                    trailing: (store.zshCLIInstalled || store.bashCLIInstalled) ? "INSTALLED" : "NOT INSTALLED"
+                    trailing: cliConfigured ? "INSTALLED" : "NOT INSTALLED",
+                    help: "Adds the `aether-flash` command to ~/.zshrc and ~/.bashrc with zero secrets stored so you can run `aether-flash codex`, `claude`, `hermes`, `opencode`, or `aether-pi` from any terminal. Automatically discovers Flash and warns clearly if Flash is not running."
                 )
-                Text("Adds the `aether-flash` command to your shell profiles (`~/.zshrc` and `~/.bashrc`) with zero secrets stored so you can run `aether-flash codex`, `claude`, `hermes`, `opencode`, or `aether-pi` from any terminal. Automatically discovers Flash and warns clearly if Flash is not running.")
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                HStack(spacing: 8) {
-                    let cliConfigured = store.zshCLIInstalled || store.bashCLIInstalled
+                HStack(spacing: 10) {
                     Button(cliConfigured ? "Reconfigure Terminal" : "Configure Terminal") {
                         store.installShellCLI(profiles: [.zsh, .bash])
                     }
                     .buttonStyle(.borderedProminent)
                     .tint(Color(nsColor: .controlAccentColor))
                     .controlSize(.small)
+
+                    if cliConfigured {
+                        let active = [
+                            store.zshCLIInstalled ? "~/.zshrc" : nil,
+                            store.bashCLIInstalled ? "~/.bashrc" : nil,
+                        ].compactMap { $0 }.joined(separator: " & ")
+                        Text(active)
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                        infoTip("Configured in \(active) with zero secrets stored. Open a new terminal or run `source ~/.zshrc` to use.")
+                    }
 
                     Spacer()
 
@@ -2805,15 +2818,6 @@ private struct FlashConsoleView: View {
                         .buttonStyle(.bordered)
                         .controlSize(.small)
                     }
-                }
-                if store.zshCLIInstalled || store.bashCLIInstalled {
-                    let active = [
-                        store.zshCLIInstalled ? "~/.zshrc" : nil,
-                        store.bashCLIInstalled ? "~/.bashrc" : nil,
-                    ].compactMap { $0 }.joined(separator: " & ")
-                    Text("Configured in \(active) · zero secrets stored · open a new terminal or run `source ~/.zshrc` to use.")
-                        .font(.system(size: 11, design: .monospaced))
-                        .foregroundStyle(.secondary)
                 }
             }
             .padding(14)
@@ -2830,68 +2834,50 @@ private struct FlashConsoleView: View {
             VStack(alignment: .leading, spacing: 10) {
                 sectionHeading(
                     "Agent Delegation Skill",
-                    trailing: store.delegateSkillInstalled ? "INSTALLED" : "NOT INSTALLED"
+                    trailing: store.delegateSkillInstalled ? "INSTALLED" : "NOT INSTALLED",
+                    help: "Lets external coding agents (Antigravity, Codex, Claude Code, Cursor, Hermes, OpenCode) offload background tasks to Aether Flash at $0/token via ~/.agents/skills/aether-flash-delegate."
                 )
-                Text("Lets external coding agents (Codex, Claude Code, Hermes, OpenCode) offload background tasks to Aether Flash at $0/token via ~/.agents/skills/aether-flash-delegate.")
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                Toggle(
+                settingToggleRow(
                     "Automatically reinstall if missing on launch",
+                    help: "Re-creates ~/.agents/skills/aether-flash-delegate on startup if it was removed. Turn off to opt out.",
                     isOn: Binding(
                         get: { store.autoInstallDelegateSkill },
                         set: { store.setAutoInstallDelegateSkill($0) }
                     )
                 )
-                .toggleStyle(.switch)
-                .controlSize(.small)
-                .font(.system(size: 12, weight: .medium))
-                if !store.autoInstallDelegateSkill {
-                    Text("Opted out — Aether Flash will not recreate the skill if you remove it.")
-                        .font(.system(size: 11))
-                        .foregroundStyle(.tertiary)
-                }
                 Divider()
-                Toggle(
+                settingToggleRow(
                     "Allow agents to start & stop the local model",
+                    help: "Enabled by default — lets coding agents run `aether-flash start`, `stop`, `restart`, and `status` (via `manage_flash.py`) to wake the model before delegating or free RAM when done.",
                     isOn: Binding(
                         get: { store.allowAgentEngineControl },
                         set: { store.setAllowAgentEngineControl($0) }
                     )
                 )
-                .toggleStyle(.switch)
-                .controlSize(.small)
-                .font(.system(size: 12, weight: .medium))
-                Text("Enabled by default — lets coding agents run `aether-flash start`, `aether-flash stop`, `aether-flash restart`, and `aether-flash status` (via `manage_flash.py`) to wake the model before delegating or free RAM when done.")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
                 Divider()
-                Toggle(
+                settingToggleRow(
                     "Save full agent console log (CONSOLE.out)",
+                    help: "Captures complete Aether Pi output (stdout & stderr) to CONSOLE.out inside each ~/.local/aether-flash/task-<id>/ folder for full troubleshooting and replay.",
                     isOn: Binding(
                         get: { store.saveAgentConsoleOutput },
                         set: { store.setSaveAgentConsoleOutput($0) }
                     )
                 )
-                .toggleStyle(.switch)
-                .controlSize(.small)
-                .font(.system(size: 12, weight: .medium))
-                Text("Captures complete Aether Pi output (stdout & stderr) to CONSOLE.out inside each ~/.local/aether-flash/task-<id>/ folder for full troubleshooting and replay.")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
             }
             .padding(14)
             .flashSurface()
 
             VStack(alignment: .leading, spacing: 10) {
                 let installedCount = store.catalog.filter { $0.installed == true }.count
-                sectionHeading("Model Storage", trailing: "\(installedCount) INSTALLED")
+                sectionHeading(
+                    "Model Storage",
+                    trailing: "\(installedCount) INSTALLED",
+                    help: "Models live in a visible folder outside ~/.cache/huggingface. Changing this path applies after restarting Flash; existing files are not moved."
+                )
                 HStack(spacing: 8) {
                     TextField("/Users/you/Aether Flash Models", text: $store.modelDirectory)
                         .textFieldStyle(.roundedBorder)
-                    Button("Choose…") { chooseDirectory() }.buttonStyle(.bordered)
+                    Button("Choose…") { chooseDirectory() }.buttonStyle(.bordered).controlSize(.small)
                     Button("Reveal") {
                         let path = store.modelDirectory.trimmingCharacters(in: .whitespacesAndNewlines)
                         if !path.isEmpty {
@@ -2899,14 +2885,9 @@ private struct FlashConsoleView: View {
                         }
                     }
                     .buttonStyle(.bordered)
+                    .controlSize(.small)
                     .disabled(store.modelDirectory.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     .help("Open Model Storage folder in Finder")
-                }
-                HStack {
-                    Text("Models live in a visible folder outside ~/.cache/huggingface. Changing this path applies after restarting Flash; existing files are not moved.")
-                        .font(.system(size: 11.5)).foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Spacer(minLength: 10)
                     Button("Clear Models…", role: .destructive) {
                         confirmingClearModels = true
                     }
@@ -2921,7 +2902,11 @@ private struct FlashConsoleView: View {
 
             VStack(alignment: .leading, spacing: 10) {
                 let finishedCount = delegatedTasks.tasks.filter { !$0.isActive }.count
-                sectionHeading("Tasks & Sessions Storage", trailing: "\(delegatedTasks.tasks.count) STORED")
+                sectionHeading(
+                    "Tasks & Sessions Storage",
+                    trailing: "\(delegatedTasks.tasks.count) STORED",
+                    help: "Each delegated background task stores its task.md, dod.md, progress.md, result.md, CONSOLE.out, artifacts/, and isolated Aether Pi session here."
+                )
                 HStack(spacing: 8) {
                     Text(DelegatedTasksStore.tasksRoot.path)
                         .font(.system(size: 11.5, design: .monospaced))
@@ -2943,16 +2928,16 @@ private struct FlashConsoleView: View {
                     .disabled(finishedCount == 0)
                     .help("Delete all completed, stopped, and failed task folders (preserves active tasks)")
                 }
-                Text("Each delegated background task stores its task.md, dod.md, progress.md, result.md, artifacts/, and isolated Aether Pi session here.")
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
             }
             .padding(14)
             .flashSurface()
 
             VStack(alignment: .leading, spacing: 10) {
-                sectionHeading("Runtime Limits", trailing: "APPLIES ON MODEL START")
+                sectionHeading(
+                    "Runtime Limits",
+                    trailing: "APPLIES ON MODEL START",
+                    help: "Flash limits the requested context using a memory estimate. Splash checks its own memory plan at startup. Restart the active model after saving for new limits to take effect."
+                )
                 HStack(alignment: .top, spacing: 18) {
                     VStack(alignment: .leading, spacing: 6) {
                         labeledField("Default context tokens", text: $store.contextLimit, placeholder: "Automatic")
@@ -2970,9 +2955,6 @@ private struct FlashConsoleView: View {
                     }
                     labeledField("Concurrent requests (1–64)", text: $store.concurrentRequests, placeholder: "4")
                 }
-                Text("Flash limits the requested context using a memory estimate. Splash checks its own memory plan at startup. Restart the active model after saving for new limits to take effect.")
-                    .font(.system(size: 11.5)).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
             }
             .padding(14)
             .flashSurface()
@@ -3475,9 +3457,32 @@ private struct FlashConsoleView: View {
         .padding(.vertical, 12)
     }
 
-    private func sectionHeading(_ title: String, trailing: String) -> some View {
-        HStack {
+    private func infoTip(_ text: String) -> some View {
+        Image(systemName: "info.circle")
+            .font(.system(size: 11.5))
+            .foregroundStyle(.tertiary)
+            .help(text)
+    }
+
+    private func settingToggleRow(_ title: String, help: String, isOn: Binding<Bool>) -> some View {
+        HStack(spacing: 8) {
+            Text(title)
+                .font(.system(size: 12, weight: .medium))
+            infoTip(help)
+            Spacer()
+            Toggle("", isOn: isOn)
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .controlSize(.small)
+        }
+    }
+
+    private func sectionHeading(_ title: String, trailing: String, help: String? = nil) -> some View {
+        HStack(spacing: 6) {
             Text(title).font(.system(size: 13, weight: .semibold))
+            if let help {
+                infoTip(help)
+            }
             Spacer()
             if !trailing.isEmpty {
                 Text(trailing)
