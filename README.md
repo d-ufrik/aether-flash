@@ -2,7 +2,7 @@
 
 **Fast, zero-config local coding models on Apple Silicon — powered by Splash + DFlash2 speculative decoding.**
 
-> **Latest Release:** `v0.6.30` · [Download DMG](https://flash-models.deivid.ws/app/macos/arm64/latest/Aether-Flash-latest-arm64.dmg) · [Full Changelog](CHANGELOG.md) · [Website](https://aether-flash.ufrik.com)
+> **Latest Release:** `v0.6.31` · [Download DMG](https://flash-models.deivid.ws/app/macos/arm64/latest/Aether-Flash-latest-arm64.dmg) · [Full Changelog](CHANGELOG.md) · [Website](https://aether-flash.ufrik.com)
 
 Aether Flash is a **native macOS desktop app** and local OpenAI/Anthropic-compatible router built for developers who want capable 35B local coding models (`Qwen4-35B-A3B` with DFlash2) running at **41–255 tok/s** on any Apple Silicon Mac (M1 or newer, 16 GB+ unified memory) — with bundled **Aether Pi** and built-in integration for **Antigravity (`agy`)**, **Codex**, **Claude Code**, **OpenCode**, **Cursor**, and **Hermes**.
 
@@ -14,10 +14,11 @@ Aether Flash is a **native macOS desktop app** and local OpenAI/Anthropic-compat
 
 ---
 
-## What's New (Highlights through `v0.6.30`)
+## What's New (Highlights through `v0.6.31`)
 
 | Capability | What It Enables |
 |---|---|
+| **ZeroConf LAN Peers & Multi-Node Routing** | Auto-discovers other Aether Flash Macs on your LAN via Apple Bonjour (`_aether-flash._tcp`), pairs with an inference-scoped **Peer Key**, and routes requests `Local Only`, `Remote Only`, `Both (Balanced)`, `Both (Round Robin)`, or explicitly via `--target <node-name>` in `aether-flash-delegate`. |
 | **Agent-Managed Engine Lifecycle** | Coding agents can run `start`, `stop`, `restart`, and `status` via `manage_flash.py` / `aether-flash` CLI to wake your local model on demand before delegating or stop it to free unified RAM (enabled by default, toggleable in Settings). |
 | **Full Agent Console Log (`CONSOLE.out`)** | Live-streams combined Aether Pi `stdout` & `stderr` into `CONSOLE.out` inside each `~/.local/aether-flash/task-<id>/` folder for complete troubleshooting and replay (toggleable in Settings). |
 | **Trace-to-Task Jump Links** | Every delegated request in **Usage → Recent Traces** displays a clickable **Task** pill that jumps straight to that task's progress, artifacts, and logs in **Agents → Tasks**. |

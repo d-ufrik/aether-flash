@@ -2,6 +2,13 @@
 
 All notable changes to **Aether Flash** are documented in this file.
 
+## [0.6.31] — 2026-12-31
+
+- **ZeroConf LAN peer discovery, pairing & multi-node routing:**
+  - Native Apple Bonjour (`_aether-flash._tcp.`) auto-advertises when **Allow LAN connections** is ON (zero secrets in TXT records) and discovers other Aether Flash Macs in **Settings → LAN Peers & Routing** with 1-click **Copy Peer Key** (`inference`-scoped only) and **Connect…** pairing (plus **Add by URL…** fallback).
+  - Supports 4 routing modes (`local_only`, `remote_only`, `both_balanced` for 1-for-each least-busy load splitting, `both_round_robin`) plus per-request `X-Aether-Target: local | remote | <peer-name>` override and `served_node` badges in **Usage → Recent Traces**.
+  - Added `/api/peers` (sanitized, never exposes keys), `peers` block in `aether-flash status`, and `--target <auto|local|remote|<name>>` + combined multi-node slot reporting in `aether-flash-delegate`.
+
 ## [0.6.30] — 2026-12-31
 
 - **Reliable `(i)` hover & click popovers in Settings (`FlashWindow.swift`):** Replaced flaky macOS `.help()` tooltips on Settings `(i)` icons with a dedicated `InfoTipView` popover (`18×18` hit target, instant hover highlight, `140ms` hover popover, and click toggle) that stays responsive across background refreshes.
