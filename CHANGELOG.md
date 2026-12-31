@@ -2,6 +2,10 @@
 
 All notable changes to **Aether Flash** are documented in this file.
 
+## [0.6.29] — 2026-12-31
+
+- **Consistent local timestamps inside Agents → Tasks Details (`FlashWindow.swift`):** Rewrites all embedded ISO-8601 UTC timestamps inside `progress.md` and `result.md` previews into the Mac's local timezone and adds local `Started` / `Finished` detail rows so collapsed task rows and expanded details always agree to the second.
+
 ## [0.6.28] — 2026-12-31
 
 - **Compact Settings UI with `(i)` hover tooltips (`FlashWindow.swift`):** Moved all verbose explanatory paragraphs across Network Access, Terminal CLI, Agent Delegation Skill, Model Storage, Tasks & Sessions Storage, and Runtime Limits into subtle `(i)` hover tooltips beside each heading and setting name, with cleanly right-aligned native macOS switches.
