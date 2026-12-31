@@ -2096,7 +2096,26 @@ private struct FlashConsoleView: View {
 
                 Spacer(minLength: 8)
 
-                HStack(spacing: 8) {
+                HStack(alignment: .center, spacing: 8) {
+                    if item.installed == true && isActiveOrStarting {
+                        HStack(spacing: 4) {
+                            Text("Auto-start")
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(.secondary)
+                            InfoTipView(
+                                text: "Run this model automatically when Aether Flash opens. Only one model can auto-start."
+                            )
+                            Toggle("", isOn: Binding(
+                                get: { store.autoStartModelAlias == item.alias },
+                                set: { store.setAutoStartModel(item, enabled: $0) }
+                            ))
+                            .labelsHidden()
+                            .toggleStyle(.switch)
+                            .controlSize(.mini)
+                        }
+                        .padding(.trailing, 4)
+                    }
+
                     Button {
                         expandedModelID = isExpanded ? nil : item.family
                     } label: {
@@ -2108,49 +2127,57 @@ private struct FlashConsoleView: View {
                     .help(variants.count > 1 ? "Select quantization and view technical details" : "Show technical model and draft identifiers")
 
                     if item.installed == true {
-                        let startTitle = isRunning ? "Running" : (isActiveOrStarting ? "Starting…" : "Run Model")
-                        VStack(alignment: .trailing, spacing: 5) {
-                            HStack(spacing: 6) {
-                                if !isActiveOrStarting {
-                                    Button(role: .destructive) {
-                                        pendingDeleteModel = item
-                                    } label: {
-                                        Image(systemName: "trash")
-                                            .font(.system(size: 11.5))
-                                    }
-                                    .buttonStyle(.bordered)
-                                    .controlSize(.small)
-                                    .disabled(store.modelActionInProgress)
-                                    .help("Delete \(item.family) (\(FlashAppStore.quantLabel(for: item))) from disk")
-                                }
-                                Button(startTitle) {
-                                    if let active = store.engine?.model, active != item.engineId,
-                                       ["starting", "ready", "recovering"].contains(store.engine?.phase ?? "") {
-                                        pendingSwitchModel = item
-                                    } else {
-                                        Task { await store.startModel(item) }
-                                    }
-                                }
-                                .buttonStyle(.borderedProminent)
-                                .tint(Color(nsColor: .controlAccentColor))
-                                .disabled(isActiveOrStarting || store.modelActionInProgress)
+                        if isRunning {
+                            HStack(spacing: 5) {
+                                Circle()
+                                    .fill(Color.green)
+                                    .frame(width: 6, height: 6)
+                                Text("Running")
+                                    .font(.system(size: 11.5, weight: .semibold))
+                                    .foregroundStyle(Color.green)
                             }
-
-                            if isActiveOrStarting {
-                                HStack(spacing: 4) {
-                                    Image(systemName: "info.circle")
-                                        .font(.system(size: 10))
-                                        .foregroundStyle(.tertiary)
-                                    Toggle("", isOn: Binding(
-                                        get: { store.autoStartModelAlias == item.alias },
-                                        set: { store.setAutoStartModel(item, enabled: $0) }
-                                    ))
-                                    .labelsHidden()
-                                    .toggleStyle(.switch)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4)
+                            .background(Color.green.opacity(0.14), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .strokeBorder(Color.green.opacity(0.32), lineWidth: 1)
+                            )
+                        } else if isActiveOrStarting {
+                            HStack(spacing: 5) {
+                                ProgressView()
                                     .controlSize(.mini)
-                                }
-                                .help("Auto-start: run this model automatically when Aether Flash opens. Only one model can auto-start.")
+                                Text("Starting…")
+                                    .font(.system(size: 11.5, weight: .medium))
+                                    .foregroundStyle(.secondary)
                             }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4)
+                            .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        } else {
+                            Button(role: .destructive) {
+                                pendingDeleteModel = item
+                            } label: {
+                                Image(systemName: "trash")
+                                    .font(.system(size: 11.5))
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                            .disabled(store.modelActionInProgress)
+                            .help("Delete \(item.family) (\(FlashAppStore.quantLabel(for: item))) from disk")
+
+                            Button("Run Model") {
+                                if let active = store.engine?.model, active != item.engineId,
+                                   ["starting", "ready", "recovering"].contains(store.engine?.phase ?? "") {
+                                    pendingSwitchModel = item
+                                } else {
+                                    Task { await store.startModel(item) }
+                                }
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .tint(Color(nsColor: .controlAccentColor))
+                            .controlSize(.small)
+                            .disabled(store.modelActionInProgress)
                         }
                     } else if item.installed != true && store.hasModelFeed {
                         if let job = store.downloads[item.alias], job.isActive {

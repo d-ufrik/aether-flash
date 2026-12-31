@@ -739,6 +739,26 @@ async fn main() -> Result<()> {
         .context("invalid Flash model list or missing context length")?
         .data;
     if models.is_empty() {
+        let mut remote_only_hint = false;
+        if let Ok(admin_key) = read_admin_api_key() {
+            if let Ok(p_resp) = client
+                .get(format!("{base}/api/peers"))
+                .bearer_auth(&admin_key)
+                .send()
+                .await
+            {
+                if let Ok(p_json) = p_resp.json::<serde_json::Value>().await {
+                    if p_json.get("routing_mode").and_then(serde_json::Value::as_str) == Some("remote_only") {
+                        remote_only_hint = true;
+                    }
+                }
+            }
+        }
+        if remote_only_hint {
+            bail!(
+                "Aether Flash is in Remote Peer Only mode, and no paired peer has a model started yet.\nStart a model on your remote peer (or change Routing Mode in Settings), then re-run:\n  aether-flash {raw_agent}"
+            );
+        }
         bail!(
             "Aether Flash is running, but no model is started yet.\nOpen Aether Flash → Models and click \"Run Model\" (or start one from the menu bar), then re-run:\n  aether-flash {raw_agent}"
         );

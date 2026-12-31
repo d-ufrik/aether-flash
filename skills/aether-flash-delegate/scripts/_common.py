@@ -313,24 +313,40 @@ def probe_flash() -> dict[str, Any]:
             routing_mode = str(peers_info.get("routing_mode") or "local_only")
             peers_list = peers_info.get("peers") or []
             healthy_peers = [p for p in peers_list if isinstance(p, dict) and p.get("enabled") and p.get("healthy")]
+            ready_peers = [p for p in healthy_peers if p.get("model")]
             result["local_node_name"] = peers_info.get("local_node_name")
             result["routing_mode"] = routing_mode
             result["peers"] = peers_list
-            if routing_mode == "remote_only" and healthy_peers:
-                p0 = healthy_peers[0]
-                result["model_ready"] = True
-                result["active_model"] = p0.get("model") or result["active_model"]
-                result["effective_context_tokens"] = p0.get("context_length") or result["effective_context_tokens"]
-                remote_slots = sum(int(p.get("slots") or 4) for p in healthy_peers)
-                result["max_concurrent_requests"] = remote_slots
-                result["concurrency_source"] = "remote-peers"
-                result["available_slots"] = max(0, remote_slots - len(active_tasks))
-            elif routing_mode in ("both_balanced", "both_round_robin") and healthy_peers:
-                extra_slots = sum(int(p.get("slots") or 4) for p in healthy_peers)
+            if routing_mode == "remote_only":
+                if ready_peers:
+                    p0 = ready_peers[0]
+                    result["engine_phase"] = "ready"
+                    result["model_ready"] = True
+                    result["active_model"] = p0.get("model") or result["active_model"]
+                    result["effective_context_tokens"] = p0.get("context_length") or result["effective_context_tokens"]
+                    remote_slots = sum(int(p.get("slots") or 4) for p in ready_peers)
+                    result["max_concurrent_requests"] = remote_slots
+                    result["concurrency_source"] = "remote-peers"
+                    result["available_slots"] = max(0, remote_slots - len(active_tasks))
+                else:
+                    result["model_ready"] = False
+                    result["active_model"] = None
+                    result["engine_phase"] = "remote_idle" if healthy_peers else "remote_offline"
+                    result["error"] = (
+                        "Remote peer(s) are reachable but have no model started yet."
+                        if healthy_peers
+                        else "No healthy remote Aether Flash peer is reachable."
+                    )
+            elif routing_mode in ("both_balanced", "both_round_robin") and ready_peers:
+                extra_slots = sum(int(p.get("slots") or 4) for p in ready_peers)
                 total_slots = (max_concurrent if result["model_ready"] else 0) + extra_slots
                 if not result["model_ready"]:
+                    result["engine_phase"] = "ready"
                     result["model_ready"] = True
-                    result["active_model"] = healthy_peers[0].get("model") or result["active_model"]
+                    result["active_model"] = ready_peers[0].get("model") or result["active_model"]
+                    result["effective_context_tokens"] = (
+                        ready_peers[0].get("context_length") or result["effective_context_tokens"]
+                    )
                 result["max_concurrent_requests"] = total_slots
                 result["concurrency_source"] = "local+peers"
                 result["available_slots"] = max(0, total_slots - len(active_tasks))
