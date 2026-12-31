@@ -2,6 +2,10 @@
 
 All notable changes to **Aether Flash** are documented in this file.
 
+## [0.6.28] — 2026-12-31
+
+- **Compact Settings UI with `(i)` hover tooltips (`FlashWindow.swift`):** Moved all verbose explanatory paragraphs across Network Access, Terminal CLI, Agent Delegation Skill, Model Storage, Tasks & Sessions Storage, and Runtime Limits into subtle `(i)` hover tooltips beside each heading and setting name, with cleanly right-aligned native macOS switches.
+
 ## [0.6.27] — 2026-12-31
 
 - **Consecutive task numbers in Usage → Recent Traces (`FlashWindow.swift`):** Displays the matching consecutive `#N` task ID (e.g. `#72`) inside the clickable **Task** pill and expanded trace link (falling back to the short ID suffix if a task folder was deleted).
