@@ -2,6 +2,12 @@
 
 All notable changes to **Aether Flash** are documented in this file.
 
+## [0.6.25] — 2026-12-31
+
+- **Added `aether-flash restart` & `manage_flash.py restart` (`aether-flash.rs`, `manage_flash.py`):** Agents can now `status`, `start`, `stop`, and `restart` the local inference engine (accepting `--model` and `--json` for compatibility).
+- **Sandbox-blocked loopback detection (`aether-flash.rs`, `_common.py`, `check_flash.py`, `manage_flash.py`):** Distinguishes `Operation not permitted` / `PermissionDenied` sandbox errors (exit code `6`) from Aether Flash actually not running, instructing sandboxed agents (Codex, Claude Code) to re-run with escalated/unsandboxed permissions instead of misreporting Flash as stopped.
+- **Status & `/health` JSON reference (`SKILL.md`):** Documented every field returned by `/health` and `manage_flash.py status` (including `health.inference: "not_configured"` vs `"configured_unverified"`, `engine.phase`, and exit codes `0`–`6`).
+
 ## [0.6.24] — 2026-12-30
 - **Consecutive task numbers in Agents → Tasks (`FlashWindow.swift`):** Added a fixed-width, right-aligned monospaced consecutive task ID (`#1`, `#2`, …, `#66`, `#100` — no leading zeros) on each row so single-, double-, and triple-digit task numbers stay cleanly aligned across pages and filters.
 
