@@ -1430,10 +1430,14 @@ private struct FlashConsoleView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .flashTableSurface(subtle: true)
             } else {
+                let totalCount = delegatedTasks.tasks.count
+                let sequenceByID: [String: Int] = Dictionary(
+                    uniqueKeysWithValues: delegatedTasks.tasks.enumerated().map { idx, t in (t.id, totalCount - idx) }
+                )
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(Array(pageItems.enumerated()), id: \.element.id) { index, task in
                         if index > 0 { hairline }
-                        delegatedTaskRow(task)
+                        delegatedTaskRow(task, sequenceNumber: sequenceByID[task.id] ?? 0)
                     }
                     if totalPages > 1 {
                         hairline
@@ -1526,7 +1530,7 @@ private struct FlashConsoleView: View {
         .flashTableSurface(subtle: true)
     }
 
-    private func delegatedTaskRow(_ task: DelegatedTask) -> some View {
+    private func delegatedTaskRow(_ task: DelegatedTask, sequenceNumber: Int) -> some View {
         let isExpanded = expandedTaskID == task.id
         let dotColor: Color = switch task.status {
         case "running", "queued": Color(nsColor: .systemOrange)
@@ -1537,6 +1541,11 @@ private struct FlashConsoleView: View {
 
         return VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .center, spacing: 10) {
+                Text("#\(sequenceNumber)")
+                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                    .frame(minWidth: 36, alignment: .trailing)
                 Circle()
                     .fill(dotColor)
                     .frame(width: 8, height: 8)
