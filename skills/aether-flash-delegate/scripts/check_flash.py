@@ -44,6 +44,15 @@ def main() -> int:
             f"  Concurrency: {info['active_tasks_count']}/{info['max_concurrent_requests']} active "
             f"({info['available_slots']} slot(s) free; source={info['concurrency_source']}, host={info['host_memory_gb']} GB)"
         )
+        if info.get("routing_mode"):
+            print(f"  Routing:     {info['routing_mode']} (local={info.get('local_node_name') or 'local'})")
+        if info.get("peers"):
+            peer_bits = []
+            for p in info["peers"]:
+                st = "healthy" if p.get("healthy") else "offline"
+                pm = p.get("model") or "idle"
+                peer_bits.append(f"{p.get('name')} ({pm}, {p.get('in_flight', 0)}/{p.get('slots', 4)}, {st})")
+            print(f"  Peers:       {', '.join(peer_bits)}")
         if info["active_task_ids"]:
             print(f"  Active IDs:  {', '.join(info['active_task_ids'])}")
         if not info["cli_path"]:

@@ -92,6 +92,8 @@ When calling `check_flash.py --json`, `manage_flash.py status`, or `GET /health`
 | `engine.phase` | `"stopped"` / `"idle"` / `null` | No model running — call `manage_flash.py start` (or `restart`). |
 | `engine.phase` | `"failed"` | Engine failed to start — inspect `engine.error` and try `manage_flash.py restart`. |
 | `agent_engine_control_allowed` | `true` / `false` | Whether `start`, `stop`, and `restart` are enabled in Aether Flash Settings. |
+| `peers.routing_mode` | `local_only` / `remote_only` / `both_balanced` / `both_round_robin` | Active LAN routing policy across this Mac and paired Aether Flash peers. |
+| `peers.peers[]` | `{name, url, healthy, model, slots, in_flight}` | Paired LAN peers discovered via Bonjour or URL (never includes bearer keys). Pass `--target <name>` or `--target remote` to pin a task. |
 | `models.data[0].id` | e.g. `"Qwen4-35B-A3B"` | Active served model ID (with `context_length` tokens). |
 
 **Exit codes (`check_flash.py` / `manage_flash.py`):**
@@ -114,7 +116,8 @@ When calling `check_flash.py --json`, `manage_flash.py status`, or `GET /health`
    ```bash
    python3 $SKILL/init_task.py --caller codex --cwd /abs/path/to/repo --title "Add parser unit tests"
    ```
-   (Add `--read-only` for exploration, audits, and research tasks so Aether Pi is locked to `read,grep,find,ls`.)
+   - Add `--read-only` for exploration, audits, and research tasks so Aether Pi is locked to `read,grep,find,ls,write` (scoped to `task-<id>/`).
+   - **Multi-node LAN routing (`--target`):** When paired LAN peers exist (visible in `check_flash.py` / `manage_flash.py status`), you can pass `--target local`, `--target remote`, `--target <peer-name>` (e.g., `--target sun` when the user says *"delegate this to Aether Flash on sun"*), or omit it (`auto`) to follow Flash's configured `routing_mode` (`local_only`, `remote_only`, `both_balanced`, `both_round_robin`). To split two independent slices across two Macs simultaneously, pass `--target local` on one and `--target <peer-name>` on the other (or use `both_balanced`).
 3. **Author `task.md` and `dod.md` directly inside `~/.local/aether-flash/task-<id>/`:**
    - Write `task.md` with enough concrete detail (goal, exact file paths, existing conventions, allowed/forbidden files, edge cases) that Aether Pi can complete the slice autonomously without asking questions.
    - Write `dod.md` with a crisp, verifiable checkbox list so Aether Pi knows **exactly when to stop** and does not wander into extra refactors.

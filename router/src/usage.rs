@@ -47,6 +47,7 @@ pub struct TraceRow {
     started_at: String,
     client: Option<String>,
     task_id: Option<String>,
+    served_node: Option<String>,
     requested_model: Option<String>,
     served_model: Option<String>,
     engine_family: Option<String>,
@@ -173,7 +174,7 @@ fn since(range: Option<&str>) -> Result<Option<String>, StatusCode> {
     ))
 }
 
-const TRACE_COLUMNS: &str = "request_id, started_at, client, task_id, requested_model, served_model, engine_family, engine_version, protocol, streaming, status_code, prompt_tokens, completion_tokens, latency_ms, ttft_ms, error_type";
+const TRACE_COLUMNS: &str = "request_id, started_at, client, task_id, served_node, requested_model, served_model, engine_family, engine_version, protocol, streaming, status_code, prompt_tokens, completion_tokens, latency_ms, ttft_ms, error_type";
 
 pub async fn traces(
     State(pool): State<SqlitePool>,

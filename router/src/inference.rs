@@ -32,6 +32,7 @@ use crate::{
     audit::{AuditEvent, AuditSender},
     catalog,
     keys::KeyId,
+    peers::{PeerLease, PeerRegistry, RouteDecision, RoutingMode},
 };
 
 /// Live model selection shared by the supervisor and request handlers.
@@ -40,7 +41,21 @@ pub type SharedEngine = Arc<RwLock<Option<Engine>>>;
 #[derive(Clone)]
 pub struct InferenceState {
     pub engine: SharedEngine,
+    pub peers: PeerRegistry,
     pub audit: AuditSender,
+}
+
+fn extract_target_header(headers: &HeaderMap) -> Option<String> {
+    let raw = headers.get("x-aether-target")?.to_str().ok()?.trim();
+    if raw.is_empty()
+        || raw.len() > 32
+        || !raw
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    {
+        return None;
+    }
+    Some(raw.to_owned())
 }
 
 fn extract_task_id(headers: &HeaderMap) -> Option<String> {
@@ -72,6 +87,7 @@ fn record_rejection(
         bucket_utc: now.format("%Y-%m-%dT%H:00:00Z").to_string(),
         client: Some(client.to_owned()),
         task_id: None,
+        served_node: None,
         requested_model: None,
         served_model: None,
         engine_family: None,
@@ -140,6 +156,10 @@ impl Engine {
         self.in_flight.load(Ordering::Relaxed) != 0
     }
 
+    pub(crate) fn in_flight_count(&self) -> usize {
+        self.in_flight.load(Ordering::Relaxed)
+    }
+
     pub fn with_splash_key(mut self, key: String) -> Self {
         self.splash_key = Some(key);
         self
@@ -176,9 +196,45 @@ impl Drop for RequestLease {
     }
 }
 
-/// Expose the selected model only when the local engine reports it.
-pub async fn models(State(state): State<InferenceState>) -> Response {
+/// Expose the selected model from local engine or paired remote peer(s).
+pub async fn models(State(state): State<InferenceState>, headers: HeaderMap) -> Response {
+    let target_hdr = extract_target_header(&headers);
+    let mode = state.peers.routing_mode().await;
     let engine = state.engine.read().await.clone();
+
+    let prefer_remote = match target_hdr.as_deref().map(str::to_ascii_lowercase).as_deref() {
+        Some("local") => false,
+        Some(_) => true,
+        None => mode == RoutingMode::RemoteOnly || (engine.is_none() && mode != RoutingMode::LocalOnly),
+    };
+
+    if prefer_remote {
+        if let Some(peer) = state.peers.first_healthy_peer().await {
+            if let Ok(resp) = state
+                .peers
+                .client()
+                .get(format!("{}/v1/models", peer.url))
+                .bearer_auth(&peer.api_key)
+                .timeout(std::time::Duration::from_secs(5))
+                .send()
+                .await
+            {
+                if resp.status().is_success() {
+                    if let Ok(val) = resp.json::<Value>().await {
+                        return Json(val).into_response();
+                    }
+                }
+            }
+        }
+        if mode == RoutingMode::RemoteOnly {
+            return (
+                StatusCode::SERVICE_UNAVAILABLE,
+                Json(json!({"error":{"message":"Remote Aether Flash peer is unavailable"}})),
+            )
+                .into_response();
+        }
+    }
+
     let Some(engine) = engine else {
         return Json(json!({"object": "list", "data": []})).into_response();
     };
@@ -247,6 +303,164 @@ pub async fn relay(
             return error.into_response();
         }
     };
+    let target_hdr = extract_target_header(&headers);
+    let local_snap = {
+        let active = state.engine.read().await;
+        active
+            .as_ref()
+            .map(|e| (e.clone(), e.in_flight_count()))
+    };
+    let decision = state
+        .peers
+        .select_target(
+            target_hdr.as_deref(),
+            local_snap.is_some(),
+            local_snap.as_ref().map_or(0, |(_, n)| *n),
+            4,
+        )
+        .await;
+
+    match decision {
+        RouteDecision::Error(code, msg) => {
+            record_rejection(
+                &state.audit,
+                &key.name,
+                uri.path(),
+                code,
+                "engine_unavailable",
+                start,
+            );
+            return (code, Json(json!({"error":{"message": msg}}))).into_response();
+        }
+        RouteDecision::Remote(peer) => {
+            let peer_lease = peer.lease();
+            let Some(object) = body.as_object_mut() else {
+                record_rejection(
+                    &state.audit,
+                    &key.name,
+                    uri.path(),
+                    StatusCode::BAD_REQUEST,
+                    "invalid_request",
+                    start,
+                );
+                return (
+                    StatusCode::BAD_REQUEST,
+                    Json(json!({"error":{"message":"Request must be a JSON object"}})),
+                )
+                    .into_response();
+            };
+            let requested = object
+                .get("model")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_owned();
+            if requested.is_empty() {
+                if let Some(ref m) = peer.model {
+                    object.insert("model".into(), Value::String(m.clone()));
+                }
+            }
+            let streaming = object
+                .get("stream")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let path = uri.path();
+            if streaming && path == "/v1/chat/completions" {
+                let options = object.entry("stream_options").or_insert_with(|| json!({}));
+                if let Some(options) = options.as_object_mut() {
+                    options.entry("include_usage").or_insert(Value::Bool(true));
+                }
+            }
+            let now = Utc::now();
+            let task_id = extract_task_id(&headers);
+            let served_model = peer
+                .model
+                .clone()
+                .or_else(|| (!requested.is_empty()).then_some(requested.clone()));
+            let event = AuditEvent {
+                request_id: Uuid::new_v4().to_string(),
+                started_at: now.to_rfc3339(),
+                bucket_utc: now.format("%Y-%m-%dT%H:00:00Z").to_string(),
+                client: Some(key.name),
+                task_id: task_id.clone(),
+                served_node: Some(peer.name.clone()),
+                requested_model: if requested.is_empty() { served_model.clone() } else { Some(requested) },
+                served_model,
+                engine_family: Some(format!("peer:{}", peer.name)),
+                engine_version: None,
+                protocol: path.to_owned(),
+                streaming,
+                status_code: None,
+                prompt_tokens: None,
+                completion_tokens: None,
+                latency_ms: None,
+                ttft_ms: None,
+                error_type: None,
+            };
+            let mut upstream = state
+                .peers
+                .client()
+                .post(format!("{}{path}", peer.url))
+                .bearer_auth(&peer.api_key)
+                .json(&body);
+            for name in ["anthropic-version", "anthropic-beta", "x-aether-task-id"] {
+                if let Some(value) = headers.get(name) {
+                    upstream = upstream.header(name, value);
+                }
+            }
+            let upstream = match upstream.send().await {
+                Ok(response) => response,
+                Err(error) => {
+                    tracing::warn!(%error, peer = %peer.name, "Remote Flash peer request failed");
+                    let mut event = event;
+                    event.status_code = Some(502);
+                    event.error_type = Some("peer_unavailable".into());
+                    event.latency_ms = Some(elapsed_ms(start));
+                    state.audit.submit(event);
+                    return (
+                        StatusCode::BAD_GATEWAY,
+                        Json(json!({"error":{"message": format!("Remote peer '{}' is unavailable", peer.name)}})),
+                    )
+                        .into_response();
+                }
+            };
+            let status = upstream.status();
+            let content_type = upstream.headers().get(header::CONTENT_TYPE).cloned();
+            let mut event = event;
+            event.status_code = Some(i64::from(status.as_u16()));
+            if status.is_client_error() {
+                event.error_type = Some("upstream_client_error".into());
+            } else if status.is_server_error() {
+                event.error_type = Some("upstream_server_error".into());
+            }
+            let request_id = event.request_id.clone();
+            let observer = ObservedStream {
+                _lease: None,
+                _peer_lease: Some(peer_lease),
+                inner: Box::pin(upstream.bytes_stream()),
+                event: Some(event),
+                audit: state.audit.clone(),
+                start,
+                streaming,
+                buffer: Vec::new(),
+                discarded: false,
+                ended: false,
+            };
+            let mut response = Response::new(Body::from_stream(observer));
+            *response.status_mut() = status;
+            if let Some(value) = content_type {
+                response.headers_mut().insert(header::CONTENT_TYPE, value);
+            }
+            if let Ok(value) = request_id.parse() {
+                response.headers_mut().insert("x-request-id", value);
+            }
+            if let Ok(value) = peer.name.parse() {
+                response.headers_mut().insert("x-aether-served-node", value);
+            }
+            return response;
+        }
+        RouteDecision::Local => {}
+    }
+
     let selected = {
         let active = state.engine.read().await;
         active
@@ -332,6 +546,7 @@ pub async fn relay(
         bucket_utc: now.format("%Y-%m-%dT%H:00:00Z").to_string(),
         client: Some(key.name),
         task_id,
+        served_node: Some("local".into()),
         requested_model: Some(requested_model),
         served_model: Some(engine.public_name.clone()),
         engine_family: engine.engine_family.clone(),
@@ -382,6 +597,7 @@ pub async fn relay(
     let request_id = event.request_id.clone();
     let observer = ObservedStream {
         _lease: Some(lease),
+        _peer_lease: None,
         inner: Box::pin(upstream.bytes_stream()),
         event: Some(event),
         audit: engine.audit,
@@ -411,6 +627,7 @@ const MAX_OBSERVED_BYTES: usize = 1024 * 1024;
 
 struct ObservedStream {
     _lease: Option<RequestLease>,
+    _peer_lease: Option<PeerLease>,
     inner: UpstreamStream,
     event: Option<AuditEvent>,
     audit: AuditSender,
@@ -610,6 +827,7 @@ mod tests {
         let (sender, _, task) = audit::spawn(pool.clone(), 4);
         let state = InferenceState {
             engine: std::sync::Arc::new(tokio::sync::RwLock::new(None)),
+            peers: crate::peers::PeerRegistry::load(&std::env::temp_dir().join(format!("flash-inf-test-{}", uuid::Uuid::new_v4()))),
             audit: sender.clone(),
         };
         let key = KeyId {
@@ -651,6 +869,7 @@ mod tests {
             bucket_utc: "2026-12-20T12:00:00Z".into(),
             client: None,
             task_id: None,
+            served_node: None,
             requested_model: None,
             served_model: None,
             engine_family: None,
@@ -666,6 +885,7 @@ mod tests {
         };
         let mut observed = ObservedStream {
             _lease: None,
+            _peer_lease: None,
             inner: Box::pin(stream::pending()),
             event: Some(event),
             audit: sender.clone(),

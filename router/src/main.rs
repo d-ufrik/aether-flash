@@ -4,6 +4,7 @@ pub mod downloader;
 pub mod hardware;
 mod inference;
 pub mod keys;
+pub mod peers;
 pub mod storage;
 mod supervisor;
 pub mod updater;
@@ -963,6 +964,17 @@ async fn main() -> Result<()> {
         host,
         lan_active: lan_active.clone(),
     };
+    let peer_registry = peers::PeerRegistry::load(&db_dir);
+    let _peer_poller = peer_registry.spawn_health_poller();
+    let peers_routes = Router::new()
+        .route("/api/peers", get(peers::get_peers).put(peers::update_peers))
+        .route("/api/peers/test", post(peers::test_peer))
+        .route("/api/peers/:name", axum::routing::delete(peers::delete_peer))
+        .route_layer(middleware::from_fn_with_state(
+            keys.clone(),
+            keys::require_admin,
+        ))
+        .with_state(peer_registry.clone());
     let inference_routes = Router::new()
         .route("/v1/models", get(inference::models))
         .route(
@@ -982,6 +994,7 @@ async fn main() -> Result<()> {
         ))
         .with_state(inference::InferenceState {
             engine,
+            peers: peer_registry.clone(),
             audit: audit_sender.clone(),
         });
     let health_router = Router::new()
@@ -1020,6 +1033,7 @@ async fn main() -> Result<()> {
                 .merge(system_routes)
                 .merge(settings_routes)
                 .merge(network_routes)
+                .merge(peers_routes)
                 .merge(usage_routes)
                 .merge(supervisor_routes)
                 .merge(packages_routes)

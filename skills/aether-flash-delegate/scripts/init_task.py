@@ -52,6 +52,7 @@ def main() -> int:
     parser.add_argument("--caller", default="agent", help="Calling agent name (e.g. codex, claude, hermes, opencode, antigravity).")
     parser.add_argument("--id", dest="task_id", help="Optional custom task ID.")
     parser.add_argument("--read-only", action="store_true", help="Restrict Aether Pi to read-only exploration tools.")
+    parser.add_argument("--target", help="Optional target node: auto, local, remote, or a paired LAN peer name (e.g. sun).")
     parser.add_argument("--json", action="store_true", help="Output task metadata and file paths as JSON.")
     args = parser.parse_args()
 
@@ -87,6 +88,7 @@ def main() -> int:
         "caller": args.caller,
         "status": "draft",
         "read_only": args.read_only,
+        "target": args.target.strip() if args.target else None,
         "cwd": str(cwd),
         "task_dir": str(task_dir),
         "task_file": str(task_md),

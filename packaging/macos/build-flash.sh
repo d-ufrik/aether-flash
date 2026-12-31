@@ -163,6 +163,12 @@ cat > "${APP_BUNDLE}/Contents/Info.plist" <<EOF
   <string>${VERSION}</string>
   <key>LSMinimumSystemVersion</key>
   <string>26.4</string>
+  <key>NSLocalNetworkUsageDescription</key>
+  <string>Aether Flash uses the local network to discover and pair with other Aether Flash Macs on your LAN.</string>
+  <key>NSBonjourServices</key>
+  <array>
+    <string>_aether-flash._tcp</string>
+  </array>
   <key>SUFeedURL</key>
   <string>${UPDATE_FEED_URL}</string>
   <key>SUPublicEDKey</key>

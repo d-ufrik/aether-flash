@@ -150,6 +150,9 @@ def run_worker_mode(task_dir: Path, timeout_sec: int) -> int:
 
     child_env = os.environ.copy()
     child_env["AETHER_FLASH_TASK_ID"] = task_id
+    target_node = str(meta.get("target") or "").strip()
+    if target_node and target_node.lower() != "auto":
+        child_env["AETHER_FLASH_TARGET"] = target_node
     pi_agent_dir = task_dir / "pi-agent"
     pi_agent_dir.mkdir(parents=True, exist_ok=True)
     child_env["AETHER_FLASH_PI_DIR"] = str(pi_agent_dir)
@@ -256,6 +259,7 @@ def main() -> int:
     parser.add_argument("--caller", default="agent", help="Calling agent name (e.g. codex, claude, hermes, opencode, antigravity).")
     parser.add_argument("--id", dest="task_id", help="Optional custom task ID (default: auto-generated timestamp+hex).")
     parser.add_argument("--read-only", action="store_true", help="Restrict Aether Pi to read-only exploration tools.")
+    parser.add_argument("--target", help="Optional target node: auto, local, remote, or a paired LAN peer name (e.g. sun).")
     parser.add_argument("--timeout", type=int, default=1800, help="Hard timeout in seconds (default: 1800; 0 = unlimited).")
     parser.add_argument("--skip-preflight", action="store_true", help="Skip Flash /health check (concurrency cap still enforced).")
     parser.add_argument("--json", action="store_true", help="Output task metadata as JSON.")
@@ -310,6 +314,8 @@ def main() -> int:
             return 1
         caller = args.caller if args.caller != "agent" else str(meta.get("caller") or "agent")
         read_only = bool(meta.get("read_only")) or bool(args.read_only)
+        if args.target:
+            meta["target"] = args.target.strip()
         title = args.title.strip() or str(meta.get("title") or task_text.splitlines()[0][:80])
 
         (task_dir / "helper_rules.md").write_text(
@@ -402,6 +408,7 @@ def main() -> int:
             "caller": args.caller,
             "status": "queued",
             "read_only": args.read_only,
+            "target": args.target.strip() if args.target else None,
             "cwd": str(cwd),
             "task_dir": str(task_dir),
             "task_file": str(task_md_path),

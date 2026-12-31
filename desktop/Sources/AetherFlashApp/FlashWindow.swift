@@ -112,6 +112,10 @@ final class FlashAppStore: ObservableObject {
     @Published var bashCLIInstalled: Bool = ShellIntegration.isInstalled(in: .bash)
     @Published var autoInstallDelegateSkill: Bool = DelegateSkillManager.autoInstallEnabled
     @Published var delegateSkillInstalled: Bool = DelegateSkillManager.isInstalled
+    let bonjour = FlashBonjourManager()
+    @Published var peersStatus: PeersStatusResponse?
+    @Published var localNodeNameDraft = ""
+    @Published var peerActionInProgress = false
     @Published var allowAgentEngineControl: Bool = true
     @Published var saveAgentConsoleOutput: Bool = true
 
@@ -407,6 +411,13 @@ final class FlashAppStore: ObservableObject {
                         allowLAN = net.lanEnabled
                     }
                 }
+                if let pStatus = try? await client.peers() {
+                    peersStatus = pStatus
+                    if localNodeNameDraft.isEmpty {
+                        localNodeNameDraft = pStatus.localNodeName
+                    }
+                }
+                syncBonjourAdvertisement()
             }
 
             maybePromptFirstRunDownload()
@@ -426,6 +437,114 @@ final class FlashAppStore: ObservableObject {
         modelDirectory = src?.modelsDir ?? ""
         contextLimit = src?.defaultMaxContext.map { "\($0)" } ?? ""
         concurrentRequests = src?.defaultMaxConcurrentRequests.map { "\($0)" } ?? "4"
+    }
+
+    func syncBonjourAdvertisement() {
+        let lanOn = networkStatus?.lanEnabled ?? allowLAN
+        let port = Int(networkStatus?.lanPort ?? 8281)
+        let nodeName = peersStatus?.localNodeName ?? localNodeNameDraft
+        let version = health?.version ?? (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.6")
+        let activeModel = engine?.phase == "ready" ? (shortModelName(forEngineId: engine?.model) ?? engine?.model) : nil
+        let ctx = engine?.effectiveContextTokens.map { Int($0) }
+        let slots = Int(settings?.defaultMaxConcurrentRequests ?? 4)
+        bonjour.updateAdvertisement(
+            lanEnabled: lanOn,
+            port: port,
+            nodeName: nodeName,
+            version: version,
+            model: activeModel,
+            contextLength: ctx,
+            slots: slots
+        )
+    }
+
+    /// Mint or reuse a dedicated `inference`-scoped peer key (`peer.key`, 0600) — never grants admin access.
+    func copyPeerKey() async {
+        let keyURL = router.supportDir.appendingPathComponent("peer.key")
+        if let existing = try? String(contentsOf: keyURL, encoding: .utf8)
+            .trimmingCharacters(in: .whitespacesAndNewlines),
+           existing.hasPrefix("sk-flash-"), existing.count == 41 {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(existing, forType: .string)
+            showNotice(.success, "Copied inference-scoped Peer Key to clipboard (read-only inference; no admin access).", autoDismiss: true)
+            return
+        }
+        do {
+            let key = try await client.createKey(name: "flash-peer", scope: "inference")
+            try? Data((key + "\n").utf8).write(to: keyURL, options: .atomic)
+            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: keyURL.path)
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(key, forType: .string)
+            showNotice(.success, "Created and copied inference-scoped Peer Key to clipboard.", autoDismiss: true)
+        } catch {
+            showNotice(.error, "Could not create Peer Key: \(error.localizedDescription)")
+        }
+    }
+
+    func setRoutingMode(_ mode: String) async {
+        guard !peerActionInProgress else { return }
+        peerActionInProgress = true
+        defer { peerActionInProgress = false }
+        do {
+            peersStatus = try await client.updatePeers(routingMode: mode)
+            showNotice(.success, "Routing mode updated to \(Self.routingModeLabel(mode)).", autoDismiss: true)
+        } catch {
+            showNotice(.error, "Could not update routing mode: \(error.localizedDescription)")
+        }
+    }
+
+    func saveLocalNodeName() async {
+        let cleaned = localNodeNameDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty, !peerActionInProgress else { return }
+        peerActionInProgress = true
+        defer { peerActionInProgress = false }
+        do {
+            peersStatus = try await client.updatePeers(localNodeName: cleaned)
+            syncBonjourAdvertisement()
+            showNotice(.success, "Node name saved as \"\(cleaned)\".", autoDismiss: true)
+        } catch {
+            showNotice(.error, "Could not save node name: \(error.localizedDescription)")
+        }
+    }
+
+    func connectPeer(name: String, url: String, apiKey: String, slots: Int) async -> String? {
+        guard !peerActionInProgress else { return "Another peer action is in progress." }
+        peerActionInProgress = true
+        defer { peerActionInProgress = false }
+        do {
+            let check = try await client.testPeer(url: url, apiKey: apiKey)
+            if !check.healthy {
+                return check.error ?? "Peer did not respond to /v1/models. Check Allow LAN connections and Peer Key."
+            }
+            peersStatus = try await client.updatePeers(
+                upsertPeer: (name: name, url: url, apiKey: apiKey, enabled: true, slots: slots)
+            )
+            showNotice(.success, "Connected to peer \"\(name)\" (\(check.model ?? "ready")).", autoDismiss: true)
+            return nil
+        } catch {
+            return error.localizedDescription
+        }
+    }
+
+    func removePeer(name: String) async {
+        guard !peerActionInProgress else { return }
+        peerActionInProgress = true
+        defer { peerActionInProgress = false }
+        do {
+            peersStatus = try await client.deletePeer(name: name)
+            showNotice(.info, "Removed peer \"\(name)\".", autoDismiss: true)
+        } catch {
+            showNotice(.error, "Could not remove peer: \(error.localizedDescription)")
+        }
+    }
+
+    static func routingModeLabel(_ mode: String) -> String {
+        switch mode {
+        case "remote_only": return "Remote Only"
+        case "both_balanced": return "Both (Balanced)"
+        case "both_round_robin": return "Both (Round Robin)"
+        default: return "Local Only"
+        }
     }
 
     func setLanEnabled(_ enabled: Bool) async {
@@ -902,7 +1021,7 @@ final class FlashWindow: NSObject, NSWindowDelegate {
         window.setFrameAutosaveName("AetherFlashConsoleV2")
         window.delegate = self
         window.center()
-        window.contentView = NSHostingView(rootView: FlashConsoleView(store: store, terminal: store.terminal, delegatedTasks: store.delegatedTasks))
+        window.contentView = NSHostingView(rootView: FlashConsoleView(store: store, terminal: store.terminal, delegatedTasks: store.delegatedTasks, bonjour: store.bonjour))
         self.window = window
         store.isWindowVisible = true
         window.makeKeyAndOrderFront(nil)
@@ -921,6 +1040,7 @@ private struct FlashConsoleView: View {
     @ObservedObject var store: FlashAppStore
     @ObservedObject var terminal: TerminalWorkspace
     @ObservedObject var delegatedTasks: DelegatedTasksStore
+    @ObservedObject var bonjour: FlashBonjourManager
     @State private var showAllModels = false
     @State private var showAllClients = false
     @State private var expandedTraceID: String?
@@ -938,6 +1058,13 @@ private struct FlashConsoleView: View {
     @State private var confirmingClearModels = false
     @State private var showingQuickStartCheatsheet = false
     @State private var highlightTerminalCLISection = false
+    @State private var showingConnectPeerSheet = false
+    @State private var peerDraftName = ""
+    @State private var peerDraftURL = ""
+    @State private var peerDraftKey = ""
+    @State private var peerDraftSlots = 4
+    @State private var peerConnectError: String?
+    @State private var peerConnecting = false
 
     var body: some View {
         consoleDialogs
@@ -964,6 +1091,16 @@ private struct FlashConsoleView: View {
             }
             .sheet(isPresented: $showingQuickStartCheatsheet) {
                 quickStartCheatsheetSheet
+            }
+            .sheet(isPresented: $showingConnectPeerSheet) {
+                connectPeerSheet
+            }
+            .onChange(of: store.page) { _, newPage in
+                if newPage == .settings {
+                    bonjour.startBrowsing()
+                } else {
+                    bonjour.stopBrowsing()
+                }
             }
             .confirmationDialog(
                 "Delete task session?",
@@ -2427,9 +2564,19 @@ private struct FlashConsoleView: View {
                     expandedTraceID = expanded ? nil : trace.id
                 } label: {
                     HStack(spacing: 10) {
-                        Text(store.shortModelName(forEngineId: trace.servedModel ?? trace.requestedModel) ?? "—")
-                            .font(.system(size: 11, design: .monospaced)).lineLimit(1).truncationMode(.middle)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                        HStack(spacing: 6) {
+                            Text(store.shortModelName(forEngineId: trace.servedModel ?? trace.requestedModel) ?? "—")
+                                .font(.system(size: 11, design: .monospaced)).lineLimit(1).truncationMode(.middle)
+                            if let node = trace.servedNode, !node.isEmpty, node != "local" {
+                                Text(node)
+                                    .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                                    .padding(.horizontal, 5)
+                                    .padding(.vertical, 1.5)
+                                    .background(Color(nsColor: .systemBlue).opacity(0.16), in: Capsule())
+                                    .foregroundStyle(Color(nsColor: .systemBlue))
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
                         Text(trace.protocolName.replacingOccurrences(of: "/v1/", with: ""))
                             .font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary)
                             .frame(width: 80, alignment: .leading)
@@ -2775,19 +2922,52 @@ private struct FlashConsoleView: View {
                         }
                         .buttonStyle(.bordered)
                         .controlSize(.small)
+                        Button("Copy Peer Key") {
+                            Task { await store.copyPeerKey() }
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .help("Copy an inference-scoped API key to pair another Aether Flash Mac with this node (no admin access)")
                     }
                     Toggle("", isOn: Binding(
                         get: { store.allowLAN },
-                        set: { enabled in Task { await store.setLanEnabled(enabled) } }
+                        set: { enabled in
+                            Task {
+                                await store.setLanEnabled(enabled)
+                                store.syncBonjourAdvertisement()
+                            }
+                        }
                     ))
                     .labelsHidden()
                     .toggleStyle(.switch)
                     .controlSize(.small)
                     .disabled(store.isTogglingLAN)
                 }
+                Divider()
+                HStack(spacing: 8) {
+                    Text("Node name")
+                        .font(.system(size: 12, weight: .medium))
+                    infoTip("Friendly name advertised over Apple Bonjour (_aether-flash._tcp) when Allow LAN connections is enabled.")
+                    Spacer()
+                    TextField("e.g. studio or sun", text: $store.localNodeNameDraft)
+                        .textFieldStyle(.roundedBorder)
+                        .frame(width: 170)
+                    Button("Save") {
+                        Task { await store.saveLocalNodeName() }
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(
+                        store.peerActionInProgress
+                        || store.localNodeNameDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                        || store.localNodeNameDraft.trimmingCharacters(in: .whitespacesAndNewlines) == (store.peersStatus?.localNodeName ?? "")
+                    )
+                }
             }
             .padding(14)
             .flashSurface()
+
+            lanPeersSection
 
             VStack(alignment: .leading, spacing: 10) {
                 let cliConfigured = store.zshCLIInstalled || store.bashCLIInstalled
@@ -2977,6 +3157,219 @@ private struct FlashConsoleView: View {
             .padding(14)
             .flashSurface(subtle: true)
         }
+    }
+
+    private var lanPeersSection: some View {
+        let paired = store.peersStatus?.peers ?? []
+        let mode = store.peersStatus?.routingMode ?? "local_only"
+        return VStack(alignment: .leading, spacing: 10) {
+            sectionHeading(
+                "LAN Peers & Routing",
+                trailing: "\(paired.count) PAIRED",
+                help: "Discover other Aether Flash Macs on your local network via Apple Bonjour (_aether-flash._tcp) and route coding-agent inference locally, remotely, or across both nodes simultaneously."
+            )
+
+            HStack(spacing: 8) {
+                Text("Routing mode")
+                    .font(.system(size: 12, weight: .medium))
+                infoTip("Local Only: this Mac only. Remote Only: send all requests to a paired LAN peer. Both (Balanced): route to whichever healthy node has the fewest active requests. Both (Round Robin): alternate requests across nodes. Individual delegated tasks can override this with --target <name>.")
+                Spacer()
+                Picker("", selection: Binding(
+                    get: { mode },
+                    set: { newMode in Task { await store.setRoutingMode(newMode) } }
+                )) {
+                    Text("Local Only").tag("local_only")
+                    Text("Remote Only").tag("remote_only")
+                    Text("Both (Balanced)").tag("both_balanced")
+                    Text("Both (Round Robin)").tag("both_round_robin")
+                }
+                .pickerStyle(.menu)
+                .labelsHidden()
+                .frame(width: 175)
+                .disabled(store.peerActionInProgress)
+            }
+
+            Divider()
+
+            HStack(spacing: 8) {
+                Text("Discovered on LAN")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                infoTip("Macs on the same network with Aether Flash running and Allow LAN connections enabled appear here automatically.")
+                Spacer()
+                Button("Scan") { bonjour.refreshBrowse() }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                Button("Add by URL…") {
+                    peerDraftName = ""
+                    peerDraftURL = "http://sun.local:8281"
+                    peerDraftKey = ""
+                    peerDraftSlots = 4
+                    peerConnectError = nil
+                    showingConnectPeerSheet = true
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            }
+
+            if bonjour.discoveredPeers.isEmpty {
+                Text("No other Aether Flash Macs discovered yet. Enable Allow LAN connections on your second Mac, or click Add by URL…")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.tertiary)
+            } else {
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(bonjour.discoveredPeers) { peer in
+                        let alreadyPaired = paired.contains { $0.url.caseInsensitiveCompare(peer.url) == .orderedSame }
+                        HStack(spacing: 8) {
+                            Circle()
+                                .fill(Color(nsColor: .systemGreen))
+                                .frame(width: 7, height: 7)
+                            VStack(alignment: .leading, spacing: 1) {
+                                HStack(spacing: 6) {
+                                    Text(peer.nodeName)
+                                        .font(.system(size: 12, weight: .semibold))
+                                    if let model = peer.model {
+                                        Text(model)
+                                            .font(.system(size: 10.5, design: .monospaced))
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    if let slots = peer.slots {
+                                        Text("\(slots) slots")
+                                            .font(.system(size: 10, design: .monospaced))
+                                            .foregroundStyle(.tertiary)
+                                    }
+                                }
+                                Text(peer.url)
+                                    .font(.system(size: 10.5, design: .monospaced))
+                                    .foregroundStyle(.tertiary)
+                            }
+                            Spacer()
+                            Button(alreadyPaired ? "Update…" : "Connect…") {
+                                peerDraftName = peer.nodeName.lowercased().filter { $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" }
+                                peerDraftURL = peer.url
+                                peerDraftKey = ""
+                                peerDraftSlots = peer.slots ?? 4
+                                peerConnectError = nil
+                                showingConnectPeerSheet = true
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                        }
+                        .padding(.vertical, 3)
+                    }
+                }
+            }
+
+            if !paired.isEmpty {
+                Divider()
+                Text("Paired Peers")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(paired) { peer in
+                        HStack(spacing: 8) {
+                            Circle()
+                                .fill(peer.healthy ? Color(nsColor: .systemGreen) : Color(nsColor: .systemRed))
+                                .frame(width: 7, height: 7)
+                            VStack(alignment: .leading, spacing: 1) {
+                                HStack(spacing: 6) {
+                                    Text(peer.name)
+                                        .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                                    Text(peer.model ?? (peer.healthy ? "Idle" : "Offline"))
+                                        .font(.system(size: 10.5, design: .monospaced))
+                                        .foregroundStyle(peer.healthy ? .secondary : Color(nsColor: .systemRed))
+                                    Text("\(peer.inFlight)/\(peer.slots) active")
+                                        .font(.system(size: 10, design: .monospaced))
+                                        .foregroundStyle(.tertiary)
+                                }
+                                Text(peer.lastError ?? peer.url)
+                                    .font(.system(size: 10.5, design: .monospaced))
+                                    .foregroundStyle(.tertiary)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                            }
+                            Spacer()
+                            Button(role: .destructive) {
+                                Task { await store.removePeer(name: peer.name) }
+                            } label: {
+                                Image(systemName: "trash")
+                                    .font(.system(size: 11))
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                            .disabled(store.peerActionInProgress)
+                            .help("Remove paired peer \(peer.name)")
+                        }
+                        .padding(.vertical, 3)
+                    }
+                }
+            }
+        }
+        .padding(14)
+        .flashSurface()
+        .onAppear { bonjour.startBrowsing() }
+    }
+
+    private var connectPeerSheet: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Text("Connect LAN Aether Flash Peer")
+                    .font(.system(size: 15, weight: .semibold))
+                Spacer()
+            }
+            VStack(alignment: .leading, spacing: 10) {
+                labeledField("Peer Alias (used in --target <name>)", text: $peerDraftName, placeholder: "e.g. sun, studio, node2")
+                labeledField("Peer URL", text: $peerDraftURL, placeholder: "http://sun.local:8281")
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Peer Key (click Copy Peer Key on the remote Mac)")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.secondary)
+                    SecureField("sk-flash-…", text: $peerDraftKey)
+                        .textFieldStyle(.roundedBorder)
+                }
+            }
+            if let err = peerConnectError {
+                Text(err)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(Color(nsColor: .systemRed))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            HStack {
+                Button("Cancel") { showingConnectPeerSheet = false }
+                    .buttonStyle(.bordered)
+                Spacer()
+                if peerConnecting {
+                    ProgressView().controlSize(.small)
+                }
+                Button("Test & Connect") {
+                    peerConnectError = nil
+                    peerConnecting = true
+                    let name = peerDraftName.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let url = peerDraftURL.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let key = peerDraftKey.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let slots = peerDraftSlots
+                    Task {
+                        let err = await store.connectPeer(name: name, url: url, apiKey: key, slots: slots)
+                        peerConnecting = false
+                        if let err {
+                            peerConnectError = err
+                        } else {
+                            showingConnectPeerSheet = false
+                        }
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(Color(nsColor: .controlAccentColor))
+                .disabled(
+                    peerConnecting
+                    || peerDraftName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    || peerDraftURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    || peerDraftKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                )
+            }
+        }
+        .padding(18)
+        .frame(width: 440)
     }
 
     private var settingsSaveBar: some View {

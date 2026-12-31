@@ -257,6 +257,7 @@ struct UsageTrace: Decodable, Identifiable {
     let startedAt: String
     let client: String?
     let taskId: String?
+    let servedNode: String?
     let requestedModel: String?
     let servedModel: String?
     let engineFamily: String?
@@ -275,6 +276,7 @@ struct UsageTrace: Decodable, Identifiable {
         case requestId = "request_id"
         case startedAt = "started_at"
         case taskId = "task_id"
+        case servedNode = "served_node"
         case requestedModel = "requested_model"
         case servedModel = "served_model"
         case engineFamily = "engine_family"
@@ -285,6 +287,52 @@ struct UsageTrace: Decodable, Identifiable {
         case latencyMs = "latency_ms"
         case ttftMs = "ttft_ms"
         case errorType = "error_type"
+    }
+}
+
+struct PeerPublicInfo: Decodable, Identifiable, Equatable {
+    let name: String
+    let url: String
+    let enabled: Bool
+    let healthy: Bool
+    let version: String?
+    let model: String?
+    let contextLength: Int?
+    let slots: Int
+    let inFlight: Int
+    let lastError: String?
+    var id: String { name }
+
+    enum CodingKeys: String, CodingKey {
+        case name, url, enabled, healthy, version, model, slots
+        case contextLength = "context_length"
+        case inFlight = "in_flight"
+        case lastError = "last_error"
+    }
+}
+
+struct PeersStatusResponse: Decodable, Equatable {
+    let localNodeName: String
+    let routingMode: String
+    let peers: [PeerPublicInfo]
+
+    enum CodingKeys: String, CodingKey {
+        case peers
+        case localNodeName = "local_node_name"
+        case routingMode = "routing_mode"
+    }
+}
+
+struct PeerTestResult: Decodable {
+    let healthy: Bool
+    let version: String?
+    let model: String?
+    let contextLength: Int?
+    let error: String?
+
+    enum CodingKeys: String, CodingKey {
+        case healthy, version, model, error
+        case contextLength = "context_length"
     }
 }
 
@@ -489,5 +537,50 @@ final class FlashClient {
             throw NSError(domain: "AetherFlash", code: -1, userInfo: [NSLocalizedDescriptionKey: "Malformed key creation response"])
         }
         return key
+    }
+
+    func peers() async throws -> PeersStatusResponse {
+        try JSONDecoder().decode(PeersStatusResponse.self, from: await data(path: "api/peers"))
+    }
+
+    func updatePeers(
+        localNodeName: String? = nil,
+        routingMode: String? = nil,
+        upsertPeer: (name: String, url: String, apiKey: String?, enabled: Bool, slots: Int)? = nil
+    ) async throws -> PeersStatusResponse {
+        var payload: [String: Any] = [:]
+        if let localNodeName { payload["local_node_name"] = localNodeName }
+        if let routingMode { payload["routing_mode"] = routingMode }
+        if let p = upsertPeer {
+            var peerObj: [String: Any] = [
+                "name": p.name,
+                "url": p.url,
+                "enabled": p.enabled,
+                "slots": p.slots,
+            ]
+            if let k = p.apiKey { peerObj["api_key"] = k }
+            payload["upsert_peer"] = peerObj
+        }
+        let body = try JSONSerialization.data(withJSONObject: payload)
+        return try JSONDecoder().decode(
+            PeersStatusResponse.self,
+            from: await data(path: "api/peers", method: "PUT", body: body)
+        )
+    }
+
+    func deletePeer(name: String) async throws -> PeersStatusResponse {
+        let encoded = name.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? name
+        return try JSONDecoder().decode(
+            PeersStatusResponse.self,
+            from: await data(path: "api/peers/\(encoded)", method: "DELETE")
+        )
+    }
+
+    func testPeer(url: String, apiKey: String) async throws -> PeerTestResult {
+        let body = try JSONSerialization.data(withJSONObject: ["url": url, "api_key": apiKey])
+        return try JSONDecoder().decode(
+            PeerTestResult.self,
+            from: await data(path: "api/peers/test", method: "POST", body: body)
+        )
     }
 }

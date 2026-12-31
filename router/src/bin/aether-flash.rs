@@ -604,6 +604,18 @@ async fn run_status(base: &str, client: &reqwest::Client) -> Result<()> {
             }
         }
         if let Ok(resp) = client
+            .get(format!("{base}/api/peers"))
+            .bearer_auth(&key)
+            .send()
+            .await
+        {
+            if resp.status().is_success() {
+                if let Ok(peers) = resp.json::<serde_json::Value>().await {
+                    output["peers"] = peers;
+                }
+            }
+        }
+        if let Ok(resp) = client
             .get(format!("{base}/v1/models"))
             .bearer_auth(&key)
             .send()
@@ -963,9 +975,25 @@ async fn main() -> Result<()> {
                     "maxTokens": response_tokens,
                 }]
             });
+            let target_header = std::env::var("AETHER_FLASH_TARGET")
+                .ok()
+                .map(|v| v.trim().to_owned())
+                .filter(|v| {
+                    !v.is_empty()
+                        && v.len() <= 32
+                        && v.bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+                });
+            let mut provider_headers = serde_json::Map::new();
             if let Some(tid) = task_id_header {
+                provider_headers.insert("x-aether-task-id".into(), json!(tid));
+            }
+            if let Some(tgt) = target_header {
+                provider_headers.insert("x-aether-target".into(), json!(tgt));
+            }
+            if !provider_headers.is_empty() {
                 if let Some(map) = provider_obj.as_object_mut() {
-                    map.insert("headers".into(), json!({ "x-aether-task-id": tid }));
+                    map.insert("headers".into(), serde_json::Value::Object(provider_headers));
                 }
             }
             let models_json = json!({

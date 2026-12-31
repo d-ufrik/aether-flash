@@ -67,6 +67,9 @@ def run_resume_worker(task_dir: Path, resume_prompt: str, timeout_sec: int) -> i
     task_id = str(meta.get("task_id") or task_dir.name.removeprefix("task-"))
     child_env = os.environ.copy()
     child_env["AETHER_FLASH_TASK_ID"] = task_id
+    target_node = str(meta.get("target") or "").strip()
+    if target_node and target_node.lower() != "auto":
+        child_env["AETHER_FLASH_TARGET"] = target_node
     pi_agent_dir = task_dir / "pi-agent"
     pi_agent_dir.mkdir(parents=True, exist_ok=True)
     child_env["AETHER_FLASH_PI_DIR"] = str(pi_agent_dir)
