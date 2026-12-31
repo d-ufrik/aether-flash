@@ -2,6 +2,10 @@
 
 All notable changes to **Aether Flash** are documented in this file.
 
+## [0.6.26] — 2026-12-31
+
+- **Full agent console log (`CONSOLE.out`) with Settings toggle (`FlashWindow.swift`, `_common.py`, `delegate_task.py`, `resume_task.py`, `SKILL.md`):** Streams combined Aether Pi stdout and stderr live into `CONSOLE.out` inside each `~/.local/aether-flash/task-<id>/` folder for troubleshooting and replay, controllable via **Settings → Agent Delegation Skill → Save full agent console log (`CONSOLE.out`)** (persisted in `agent_control.json`, enabled by default).
+
 ## [0.6.25] — 2026-12-31
 
 - **Added `aether-flash restart` & `manage_flash.py restart` (`aether-flash.rs`, `manage_flash.py`):** Agents can now `status`, `start`, `stop`, and `restart` the local inference engine (accepting `--model` and `--json` for compatibility).
