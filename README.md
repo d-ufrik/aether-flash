@@ -142,10 +142,26 @@ Same 512-token Python CLI prompt (`todo.py` with `add`, `list`, `done`) recorded
 3. **Delegation-aware UI & full control:** Watch active background tasks right in the macOS menu bar (`⚡ 1` .. `⚡ 9+`), see which frontier agent delegated them when clicked, and inspect live RAM, 24h tokens, and `tok/s` — or open the dedicated **Tasks** tab / use the 9 stdlib-only scripts (`check_flash.py`, `init_task.py`, `delegate_task.py`, `list_tasks.py`, `task_status.py`, `read_task.py`, `resume_task.py`, `stop_task.py`, `clean_tasks.py`).
 
 <p align="center">
-  <img src="assets/flash-agents-tasks.jpg" alt="Aether Flash Agents → Tasks view showing 20 completed background tasks delegated by Codex and Antigravity" width="460" />
+  <img src="assets/flash-agents-tasks.jpg" alt="Aether Flash Agents → Tasks view showing completed background tasks with consecutive # task IDs, delegated by Codex and Antigravity, each badged with a live blue Node: sun remote-peer badge" width="460" />
   &nbsp;&nbsp;
   <img src="assets/flash-delegation-menu.jpg" alt="Aether Flash menu bar popover showing active delegated task from Antigravity, live RAM usage, 24h tokens, and decode speed" width="220" />
 </p>
+
+---
+
+## Multi-Mac LAN Peer Delegation
+
+Pair a second Mac and pool local inference across your LAN — peer traffic stays on your own local network.
+
+<p align="center">
+  <img src="assets/flash-lan-peers.jpg" alt="Aether Flash Settings → LAN Peers & Routing showing MASTER · 1 PAIRED, Apple Bonjour ZeroConf discovery, Routing mode: Remote Only, and a healthy paired peer 'sun' serving Qwen4-35B-A3B" width="460" />
+</p>
+
+- **Apple Bonjour ZeroConf discovery** — Flash advertises `_aether-flash._tcp` and auto-discovers other Flash Macs on your LAN; pair with a one-click **Copy Peer Key** scoped to `inference` only (zero secrets in mDNS broadcasts).
+- **4 routing modes** — `Local Only`, `Remote Only`, `Both (Balanced)` for 1-for-each load splitting, and `Both (Round Robin)`.
+- **Per-task targeting** — override routing for a single delegation with `--target <peer>` in `aether-flash-delegate`.
+- **Master / Receiver role lock** — the paired peer serves inference locally, with loop protection so requests never bounce between nodes.
+- **Live `Node: <peer>` badges** — tasks routed to a peer are badged in **Agents → Tasks** and **Usage → Recent Traces** (e.g. `Node: sun`), so you always know which Mac did the work.
 
 ---
 
