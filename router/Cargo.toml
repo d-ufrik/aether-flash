@@ -1,6 +1,6 @@
 [package]
 name = "aether-flash-router"
-version = "0.6.23"
+version = "0.6.24"
 edition = "2021"
 publish = false
 

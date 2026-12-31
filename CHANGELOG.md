@@ -2,6 +2,9 @@
 
 All notable changes to **Aether Flash** are documented in this file.
 
+## [0.6.24] — 2026-12-30
+- **Consecutive task numbers in Agents → Tasks (`FlashWindow.swift`):** Added a fixed-width, right-aligned monospaced consecutive task ID (`#1`, `#2`, …, `#66`, `#100` — no leading zeros) on each row so single-, double-, and triple-digit task numbers stay cleanly aligned across pages and filters.
+
 ## [0.6.23] — 2026-12-29
 - **Local timezone timestamps across all views (`FlashWindow.swift`):** Converted all UTC timestamps to the Mac's local timezone (`TimeZone.current`) across **Usage → Hourly Activity** (chart x-axis + section heading timezone label), **Usage → Recent Traces** (column header + row timestamps), and **Agents → Tasks** (task creation timestamps).
 
