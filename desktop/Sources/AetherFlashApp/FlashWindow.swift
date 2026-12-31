@@ -1651,6 +1651,12 @@ private struct FlashConsoleView: View {
                     if let model = task.model, !model.isEmpty {
                         detailRow("Model", value: model)
                     }
+                    if let started = task.startedAt {
+                        detailRow("Started", value: FlashDateFormatter.localTimestamp(started))
+                    }
+                    if let finished = task.finishedAt {
+                        detailRow("Finished", value: FlashDateFormatter.localTimestamp(finished))
+                    }
                     if let error = task.error, !error.isEmpty {
                         detailRow("Error", value: error)
                     }
@@ -1664,7 +1670,7 @@ private struct FlashConsoleView: View {
                             .font(.system(size: 10, weight: .semibold, design: .monospaced))
                             .foregroundStyle(.secondary)
                             .padding(.top, 4)
-                        Text(String(result.prefix(1600)))
+                        Text(FlashDateFormatter.localizeEmbeddedUTCTimestamps(String(result.prefix(1600))))
                             .font(.system(size: 11, design: .monospaced))
                             .foregroundStyle(.primary)
                             .textSelection(.enabled)
@@ -1674,7 +1680,7 @@ private struct FlashConsoleView: View {
                             .font(.system(size: 10, weight: .semibold, design: .monospaced))
                             .foregroundStyle(.secondary)
                             .padding(.top, 4)
-                        Text(String(progress.prefix(1200)))
+                        Text(FlashDateFormatter.localizeEmbeddedUTCTimestamps(String(progress.prefix(1200))))
                             .font(.system(size: 11, design: .monospaced))
                             .foregroundStyle(.secondary)
                             .textSelection(.enabled)
@@ -3650,6 +3656,25 @@ private enum FlashDateFormatter {
         fmt.timeZone = .current
         fmt.dateFormat = "MM-dd HH:mm"
         return fmt.string(from: date)
+    }
+
+    private static let embeddedUTCRegex: NSRegularExpression? = try? NSRegularExpression(
+        pattern: #"\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|\+00:00)"#
+    )
+
+    /// Rewrites any embedded ISO-8601 UTC timestamps (e.g. in progress.md / result.md)
+    /// into the Mac's local timezone so collapsed rows and expanded details always agree.
+    static func localizeEmbeddedUTCTimestamps(_ text: String) -> String {
+        guard let regex = embeddedUTCRegex else { return text }
+        let nsText = text as NSString
+        let matches = regex.matches(in: text, range: NSRange(location: 0, length: nsText.length))
+        guard !matches.isEmpty else { return text }
+        let mutable = NSMutableString(string: text)
+        for match in matches.reversed() {
+            let raw = nsText.substring(with: match.range)
+            mutable.replaceCharacters(in: match.range, with: localTimestamp(raw))
+        }
+        return mutable as String
     }
 }
 
