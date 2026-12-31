@@ -54,6 +54,7 @@ Aether Pi does **NOT** depend on a giant CLI prompt. Instead, the main agent wri
 ├── progress.md      # live milestone log updated while Aether Pi works
 ├── result.md        # final deliverable & DoD PASS/FAIL verification written by Aether Pi
 ├── artifacts/       # reports, analyses, diffs, or auxiliary outputs
+├── CONSOLE.out      # full combined Aether Pi output (stdout + stderr; toggleable in Settings)
 ├── stdout.log       # full stdout capture
 ├── stderr.log       # full stderr capture
 └── session/         # isolated Aether Pi session storage

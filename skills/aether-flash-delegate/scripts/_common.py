@@ -357,3 +357,134 @@ def tail_file(path: Path, max_lines: int = 30) -> str:
         return "\n".join(lines[-max_lines:])
     except Exception:
         return ""
+
+
+def save_console_output_enabled() -> bool:
+    """Read save_console_output preference from agent_control.json (enabled by default)."""
+    cfg = SUPPORT_DIR / "agent_control.json"
+    if not cfg.is_file():
+        return True
+    try:
+        data = json.loads(cfg.read_text(encoding="utf-8"))
+        return bool(data.get("save_console_output", True))
+    except Exception:
+        return True
+
+
+def run_pi_with_logs(
+    cmd: list[str],
+    cwd: Path,
+    env: dict[str, str],
+    task_dir: Path,
+    timeout_sec: int,
+    meta: dict[str, Any],
+    *,
+    append: bool = False,
+) -> tuple[int, str | None]:
+    """Run Aether Pi, writing stdout.log + stderr.log and (when enabled) live-flushed CONSOLE.out."""
+    import subprocess
+    import threading
+
+    stdout_path = task_dir / "stdout.log"
+    stderr_path = task_dir / "stderr.log"
+    mode = "a" if append else "w"
+    save_console = save_console_output_enabled()
+    console_path = task_dir / "CONSOLE.out"
+    task_id = str(meta.get("task_id") or task_dir.name.removeprefix("task-"))
+
+    exit_code = 1
+    error_msg: str | None = None
+
+    if not save_console:
+        try:
+            with stdout_path.open(mode, encoding="utf-8") as out_f, stderr_path.open(mode, encoding="utf-8") as err_f:
+                proc = subprocess.Popen(
+                    cmd,
+                    cwd=str(cwd),
+                    env=env,
+                    stdout=out_f,
+                    stderr=err_f,
+                    stdin=subprocess.DEVNULL,
+                )
+                meta["child_pid"] = proc.pid
+                write_meta(task_dir, meta)
+                try:
+                    exit_code = proc.wait(timeout=timeout_sec if timeout_sec > 0 else None)
+                except subprocess.TimeoutExpired:
+                    proc.terminate()
+                    try:
+                        proc.wait(timeout=5)
+                    except subprocess.TimeoutExpired:
+                        proc.kill()
+                    exit_code = 124
+                    error_msg = f"Task timed out after {timeout_sec}s"
+        except Exception as exc:
+            exit_code = 1
+            error_msg = str(exc)
+        return exit_code, error_msg
+
+    lock = threading.Lock()
+    try:
+        with (
+            stdout_path.open(mode, encoding="utf-8") as out_f,
+            stderr_path.open(mode, encoding="utf-8") as err_f,
+            console_path.open(mode, encoding="utf-8") as con_f,
+        ):
+            header = f"\n=== Aether Pi {'Resumed' if append else 'Console'} Output (task-{task_id}, {utc_now()}) ===\n"
+            con_f.write(header)
+            con_f.flush()
+
+            proc = subprocess.Popen(
+                cmd,
+                cwd=str(cwd),
+                env=env,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                stdin=subprocess.DEVNULL,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                bufsize=1,
+            )
+            meta["child_pid"] = proc.pid
+            write_meta(task_dir, meta)
+
+            def _pump(stream: Any, raw_f: Any, prefix: str = "") -> None:
+                try:
+                    for line in iter(stream.readline, ""):
+                        raw_f.write(line)
+                        raw_f.flush()
+                        with lock:
+                            con_f.write(f"{prefix}{line}" if prefix else line)
+                            con_f.flush()
+                finally:
+                    try:
+                        stream.close()
+                    except Exception:
+                        pass
+
+            t_out = threading.Thread(target=_pump, args=(proc.stdout, out_f, ""), daemon=True)
+            t_err = threading.Thread(target=_pump, args=(proc.stderr, err_f, "[stderr] "), daemon=True)
+            t_out.start()
+            t_err.start()
+
+            try:
+                exit_code = proc.wait(timeout=timeout_sec if timeout_sec > 0 else None)
+            except subprocess.TimeoutExpired:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                exit_code = 124
+                error_msg = f"Task timed out after {timeout_sec}s"
+
+            t_out.join(timeout=3)
+            t_err.join(timeout=3)
+            with lock:
+                con_f.write(f"\n=== Exit code: {exit_code} ({utc_now()}) ===\n")
+                con_f.flush()
+    except Exception as exc:
+        exit_code = 1
+        error_msg = str(exc)
+    return exit_code, error_msg

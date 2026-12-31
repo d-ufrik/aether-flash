@@ -113,6 +113,7 @@ final class FlashAppStore: ObservableObject {
     @Published var autoInstallDelegateSkill: Bool = DelegateSkillManager.autoInstallEnabled
     @Published var delegateSkillInstalled: Bool = DelegateSkillManager.isInstalled
     @Published var allowAgentEngineControl: Bool = true
+    @Published var saveAgentConsoleOutput: Bool = true
 
     func refreshShellCLIStatus() {
         zshCLIInstalled = ShellIntegration.isInstalled(in: .zsh)
@@ -173,35 +174,55 @@ final class FlashAppStore: ObservableObject {
         self.allowLAN = router.allowLAN
         self.installedExternalAgents = Self.probeInstalledAgents()
         self.autoStartModelAlias = Self.loadAutoStartAlias(from: router.supportDir)
-        self.allowAgentEngineControl = Self.loadAgentEngineControl(from: router.supportDir)
+        self.allowAgentEngineControl = Self.loadAgentControlFlag(from: router.supportDir, key: "allow_agent_engine_control", default: true)
+        self.saveAgentConsoleOutput = Self.loadAgentControlFlag(from: router.supportDir, key: "save_console_output", default: true)
     }
 
     private static func agentControlFileURL(in supportDir: URL) -> URL {
         supportDir.appendingPathComponent("agent_control.json")
     }
 
-    private static func loadAgentEngineControl(from supportDir: URL) -> Bool {
+    private static func loadAgentControlFlag(from supportDir: URL, key: String, default defaultValue: Bool) -> Bool {
         let url = agentControlFileURL(in: supportDir)
         guard let data = try? Data(contentsOf: url),
               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let allowed = obj["allow_agent_engine_control"] as? Bool else {
-            return true // enabled by default
+              let value = obj[key] as? Bool else {
+            return defaultValue
         }
-        return allowed
+        return value
+    }
+
+    private func writeAgentControlConfig() {
+        let url = Self.agentControlFileURL(in: router.supportDir)
+        let payload: [String: Any] = [
+            "allow_agent_engine_control": allowAgentEngineControl,
+            "save_console_output": saveAgentConsoleOutput,
+        ]
+        if let data = try? JSONSerialization.data(withJSONObject: payload, options: [.prettyPrinted]) {
+            try? data.write(to: url, options: .atomic)
+        }
     }
 
     func setAllowAgentEngineControl(_ enabled: Bool) {
         allowAgentEngineControl = enabled
-        let url = Self.agentControlFileURL(in: router.supportDir)
-        let payload: [String: Any] = ["allow_agent_engine_control": enabled]
-        if let data = try? JSONSerialization.data(withJSONObject: payload, options: [.prettyPrinted]) {
-            try? data.write(to: url, options: .atomic)
-        }
+        writeAgentControlConfig()
         showNotice(
             .info,
             enabled
-                ? "Agents can now start and stop the local model via `aether-flash start|stop`."
-                : "Agent engine control disabled (`aether-flash start|stop` blocked; `status` remains allowed).",
+                ? "Agents can now start, stop, and restart the local model via `aether-flash`."
+                : "Agent engine control disabled (`aether-flash start|stop|restart` blocked; `status` remains allowed).",
+            autoDismiss: true
+        )
+    }
+
+    func setSaveAgentConsoleOutput(_ enabled: Bool) {
+        saveAgentConsoleOutput = enabled
+        writeAgentControlConfig()
+        showNotice(
+            .info,
+            enabled
+                ? "Delegated Aether Pi runs will now save full terminal output to CONSOLE.out in each task folder."
+                : "Disabled CONSOLE.out capture for future delegated tasks.",
             autoDismiss: true
         )
     }
@@ -2829,7 +2850,22 @@ private struct FlashConsoleView: View {
                 .toggleStyle(.switch)
                 .controlSize(.small)
                 .font(.system(size: 12, weight: .medium))
-                Text("Enabled by default — lets coding agents run `aether-flash start`, `aether-flash stop`, and `aether-flash status` (via `manage_flash.py`) to wake the model before delegating or free RAM when done.")
+                Text("Enabled by default — lets coding agents run `aether-flash start`, `aether-flash stop`, `aether-flash restart`, and `aether-flash status` (via `manage_flash.py`) to wake the model before delegating or free RAM when done.")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Divider()
+                Toggle(
+                    "Save full agent console log (CONSOLE.out)",
+                    isOn: Binding(
+                        get: { store.saveAgentConsoleOutput },
+                        set: { store.setSaveAgentConsoleOutput($0) }
+                    )
+                )
+                .toggleStyle(.switch)
+                .controlSize(.small)
+                .font(.system(size: 12, weight: .medium))
+                Text("Captures complete Aether Pi output (stdout & stderr) to CONSOLE.out inside each ~/.local/aether-flash/task-<id>/ folder for full troubleshooting and replay.")
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)

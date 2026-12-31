@@ -19,6 +19,7 @@ from _common import (
     pid_alive,
     probe_flash,
     read_meta,
+    run_pi_with_logs,
     tail_file,
     task_dir_for,
     utc_now,
@@ -153,33 +154,9 @@ def run_worker_mode(task_dir: Path, timeout_sec: int) -> int:
     pi_agent_dir.mkdir(parents=True, exist_ok=True)
     child_env["AETHER_FLASH_PI_DIR"] = str(pi_agent_dir)
 
-    exit_code = 1
-    error_msg: str | None = None
-    try:
-        with stdout_path.open("w", encoding="utf-8") as out_f, stderr_path.open("w", encoding="utf-8") as err_f:
-            proc = subprocess.Popen(
-                cmd,
-                cwd=str(cwd),
-                env=child_env,
-                stdout=out_f,
-                stderr=err_f,
-                stdin=subprocess.DEVNULL,
-            )
-            meta["child_pid"] = proc.pid
-            write_meta(task_dir, meta)
-            try:
-                exit_code = proc.wait(timeout=timeout_sec if timeout_sec > 0 else None)
-            except subprocess.TimeoutExpired:
-                proc.terminate()
-                try:
-                    proc.wait(timeout=5)
-                except subprocess.TimeoutExpired:
-                    proc.kill()
-                exit_code = 124
-                error_msg = f"Task timed out after {timeout_sec}s"
-    except Exception as exc:
-        exit_code = 1
-        error_msg = str(exc)
+    exit_code, error_msg = run_pi_with_logs(
+        cmd, cwd, child_env, task_dir, timeout_sec, meta, append=False
+    )
 
     result_path = task_dir / "result.md"
     if not result_path.is_file() or result_path.stat().st_size == 0:
